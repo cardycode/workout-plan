@@ -17,7 +17,7 @@ const short = (s) => { const d = parse(s); return DAYS[(d.getDay() + 6) % 7] + '
 
 /* ---------- State ---------- */
 const KEY = 'gym-plan-v1';
-const fresh = () => ({ v: 1, start: PLAN.defaultStart, baseline: 0, weeks: {}, logs: {}, knee: {}, sledPref: { leg1: false, leg2: true }, layout: 'satsun', active: null });
+const fresh = () => ({ v: 1, start: PLAN.defaultStart, baseline: 0, weeks: {}, logs: {}, knee: {}, sledPref: { leg1: false, leg2: true }, layout: 'satsun', active: null, customEx: {} });
 let S = fresh();
 try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) { /* start fresh */ }
 let saveFailed = false;
@@ -26,6 +26,13 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); saveFai
 const ui = { tab: 'week', view: null, sel: null, rest: null, confirmSwap: false };
 const wk = (c) => (S.weeks[c] = S.weeks[c] || {});
 const curWeek = () => Math.floor(dayDiff(S.start, today()) / 7);
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+const TYPES = { legs: 'Legs', upper: 'Upper body', other: 'Other' };
+function defOf(x) { // x is a schedule item or a log; custom sessions carry their own name and type
+  if (x.id !== 'custom') return SESSIONS[x.id];
+  return { title: x.name, sub: 'custom · ' + TYPES[x.type].toLowerCase(), color: x.type === 'legs' ? 'legs' : x.type === 'upper' ? 'upper' : 'other', leg: x.type === 'legs', custom: true };
+}
+const exOf = (id) => EX[id] || S.customEx[id] || { name: id, kind: 'load', step: 2.5, start: 0 };
 
 /* ---------- Schedule ---------- */
 const doneInWeek = (c) => Object.values(S.logs).some((l) => l.c === c && l.done);
@@ -47,8 +54,8 @@ const PATTERNS = { normal: 'Normal week', skip: 'Skip weekend', shift: 'Missed M
 function items(c) {
   const days = [[], [], [], [], [], [], []];
   if (c < 0 || isOff(c) || planWeek(c) > PLAN.weeks) return days;
-  const w = S.weeks[c] || {};
-  const put = (d, id) => days[d].push({ id, d, c, key: c + ':' + id });
+  const w = S.weeks[c] || {}, list = [];
+  const put = (d, id) => list.push({ id, d, c, key: c + ':' + id });
   const pattern = w.pattern || 'normal';
   if (pattern === 'skip') { put(0, 'upper'); put(2, 'leg1'); put(4, 'leg2'); }
   else if (pattern === 'shift') { put(2, 'leg1'); put(4, 'upper'); put(5, 'swim'); put(6, 'leg2'); }
@@ -62,10 +69,21 @@ function items(c) {
   }
   Object.keys(w.extra || {}).forEach((k) => {
     const [d, id] = k.split(':');
-    days[+d].push({ id, d: +d, c, key: c + ':x' + d + ':' + id, extra: true, xk: k });
+    list.push({ id, d: +d, c, key: c + ':x' + d + ':' + id, extra: true, xk: k });
+  });
+  Object.keys(w.custom || {}).forEach((cid) => {
+    const cu = w.custom[cid];
+    list.push({ id: 'custom', d: cu.d, c, key: c + ':c:' + cid, cid, name: cu.name, type: cu.type, replaces: cu.replaces });
+  });
+  const replaced = w.replaced || {}, moved = w.moved || {};
+  list.forEach((it) => {
+    if (replaced[it.key]) return; // a custom session stands in for this one
+    if (it.key in moved) it.d = moved[it.key]; // dragged to another day
+    days[it.d].push(it);
   });
   return days;
 }
+function moveItem(key, d) { const w = wk(+key.split(':')[0]); w.moved = w.moved || {}; w.moved[key] = d; }
 const dateOf = (c, d) => addDays(S.start, c * 7 + d);
 function status(it) {
   const log = S.logs[it.key];
@@ -77,7 +95,19 @@ function status(it) {
 }
 function legOn(abs) { // is there leg work on this absolute day number?
   const c = Math.floor(abs / 7), d = ((abs % 7) + 7) % 7;
-  return items(c)[d].some((it) => SESSIONS[it.id].leg);
+  return items(c)[d].some((it) => defOf(it).leg);
+}
+const groupOf = (it) => (defOf(it).leg ? 'legs' : it.id === 'upper' || (it.id === 'custom' && it.type === 'upper') ? 'upper' : null);
+function clash(it) { // another session for the same muscle group less than 48 hours away
+  const g = groupOf(it);
+  if (!g) return null;
+  const abs = it.c * 7 + it.d;
+  for (const o of [-1, 0, 1]) {
+    const a = abs + o, c = Math.floor(a / 7), d = ((a % 7) + 7) % 7;
+    const hit = items(c)[d].find((x) => x.key !== it.key && groupOf(x) === g && status(x) !== 'passed');
+    if (hit) return hit;
+  }
+  return null;
 }
 const cuffAllowed = (c, d) => planWeek(c) >= PLAN.cuffFromWeek && ![-1, 0, 1].some((o) => legOn(c * 7 + d + o));
 function sledFor(c, id) {
@@ -135,7 +165,7 @@ function lastLog(exId, notKey) {
 function kneeRaise() { // how far the latest scored leg session sat above normal
   let last = null;
   Object.values(S.logs).forEach((l) => {
-    if (l.done && SESSIONS[l.id].leg && typeof S.knee[l.key] === 'number' && (!last || l.startedAt > last.startedAt)) last = l;
+    if (l.done && defOf(l).leg && typeof S.knee[l.key] === 'number' && (!last || l.startedAt > last.startedAt)) last = l;
   });
   return last ? S.knee[last.key] - S.baseline : 0;
 }
@@ -178,6 +208,7 @@ const IC = {
   play: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>',
   swap: '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h11l-3-3M15 12H4l3 3"/></svg>',
 };
+IC.x = '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>';
 const kg = (w) => (Math.round(w * 100) / 100) + ' kg';
 const BLOCK = { upper: 'Upper', leg1: 'Legs 1', leg2: 'Legs 2', swim: 'Swim', cuff: 'Cuff' };
 const mmss = (sec) => Math.floor(sec / 60) + ':' + pad(Math.max(0, sec % 60));
@@ -186,13 +217,13 @@ const mmss = (sec) => Math.floor(sec / 60) + ':' + pad(Math.max(0, sec % 60));
 function kneePrompt() {
   const t = today();
   const due = Object.values(S.logs)
-    .filter((l) => l.done && SESSIONS[l.id].leg && l.date < t && dayDiff(l.date, t) <= 3 && S.knee[l.key] === undefined)
+    .filter((l) => l.done && defOf(l).leg && l.date < t && dayDiff(l.date, t) <= 3 && S.knee[l.key] === undefined)
     .sort((a, b) => b.startedAt - a.startedAt)[0];
   if (!due) return '';
   let b = '';
   for (let n = 0; n <= 10; n++) b += `<button class="score" data-a="knee" data-k="${due.key}" data-n="${n}" aria-label="${n} out of 10">${n}</button>`;
   return `<section class="knee"><h2>How is your knee today?</h2>
-    <p>After ${SESSIONS[due.id].title} on ${short(due.date)}. 0 is no symptoms, 10 is the worst. Your normal is ${S.baseline}.</p>
+    <p>After ${esc(defOf(due).title)} on ${short(due.date)}. 0 is no symptoms, 10 is the worst. Your normal is ${S.baseline}.</p>
     <div class="scores">${b}</div><button class="text-btn" data-a="knee" data-k="${due.key}" data-n="skip">Skip this one</button></section>`;
 }
 
@@ -209,18 +240,18 @@ function renderWeek() {
   let grid = '';
   for (let i = 0; i < 7; i++) {
     const dt = dateOf(c, i), its = days[i];
-    const col = its.length ? SESSIONS[its[0].id].color : 'rest';
+    const col = its.length ? defOf(its[0]).color : 'rest';
     let blocks = its.map((it) => {
       const st = status(it);
-      const lg = S.logs[it.key], sled = SESSIONS[it.id].sledSwitch && (lg ? lg.sled : sledFor(c, it.id));
-      return `<span class="blk ${SESSIONS[it.id].color} ${st}">${st === 'done' ? IC.check : ''}<span>${BLOCK[it.id]}${st === 'passed' ? '<br>passed' : sled ? '<br>sled' : ''}</span></span>`;
+      const df = defOf(it), lg = S.logs[it.key], sled = df.sledSwitch && (lg ? lg.sled : sledFor(c, it.id));
+      return `<span class="blk ${df.color} ${st}" ${st === 'done' ? '' : 'data-k="' + it.key + '"'}>${st === 'done' ? IC.check : ''}<span>${it.id === 'custom' ? esc(it.name) : BLOCK[it.id]}${st === 'passed' ? '<br>passed' : sled ? '<br>sled' : ''}</span></span>`;
     }).join('');
     if (!blocks) blocks = '<span class="free">Rest</span>';
     grid += `<button class="col ${i === d ? 'sel c-' + col : ''} ${dt === t ? 'is-today' : ''}" data-a="day" data-d="${i}" aria-pressed="${i === d}" aria-label="${DAYS_LONG[i]} ${nice(dt)}${dt === t ? ', today' : ''}">
       <span class="d">${DAYS[i]}</span><span class="n">${parse(dt).getDate()}</span>${blocks}</button>`;
   }
   const its = days[d];
-  const col = its.length ? SESSIONS[its[0].id].color : 'rest';
+  const col = its.length ? defOf(its[0]).color : 'rest';
   let card = its.map((it) => itemCard(it)).join('<hr>');
   const dt = dateOf(c, d), isToday = dt === t;
   if (!its.length) {
@@ -231,6 +262,8 @@ function renderWeek() {
   if (!off && !over && c >= 0) {
     if (!its.some((it) => it.id === 'swim')) adds += `<button class="ghost" data-a="add" data-id="swim">Add a swim</button>`;
     if (!its.some((it) => it.id === 'cuff') && cuffAllowed(c, d)) adds += `<button class="ghost" data-a="add" data-id="cuff">Add home cuff session</button>`;
+    adds += `<button class="ghost" data-a="cform">Add custom session</button>`;
+    if (ui.form) adds = customForm(c);
   }
   const w = S.weeks[c] || {};
   const pattern = w.pattern || 'normal';
@@ -252,19 +285,50 @@ function renderWeek() {
     <div class="grid">${grid}</div>
     <div class="link c-${col}" style="--d:${ui.fromD === undefined ? d : ui.fromD}" data-d="${d}" aria-hidden="true"></div>
     <section class="card c-${col}">${card}${adds ? `<div class="adds">${adds}</div>` : ''}</section>
-    ${controls}`;
+    ${controls}
+    ${off || over ? '' : '<p class="fine">To move a session, hold it in the timetable and drag it to another day, or use Move on its card.</p>'}`;
+}
+
+function customForm(c) {
+  const f = ui.form, taken = S.weeks[c] && S.weeks[c].replaced ? S.weeks[c].replaced : {};
+  const planned = [].concat.apply([], items(c)).filter((it) => ['upper', 'leg1', 'leg2'].includes(it.id) && !S.logs[it.key] && !taken[it.key]);
+  return `<div class="form">
+      <label>Name<input class="field" id="cname" type="text" maxlength="24" value="${esc(f.name)}" placeholder="For example, PT legs" autocomplete="off"></label>
+      <div><span class="lab" id="ctype-l">Type</span><div class="seg wide" role="group" aria-labelledby="ctype-l">${Object.keys(TYPES).map((t) => `<button data-a="cformType" data-v="${t}" aria-pressed="${f.type === t}">${TYPES[t]}</button>`).join('')}</div></div>
+      <label>Replaces<select class="field" id="crep"><option value="">Nothing, it is extra</option>${planned.map((it) => `<option value="${it.key}" ${f.rep === it.key ? 'selected' : ''}>${SESSIONS[it.id].title} (${DAYS_LONG[it.d]})</option>`).join('')}</select></label>
+      <div class="row"><button class="ghost" data-a="cformCancel">Cancel</button><button class="ghost solid" data-a="cformSave">Add session</button></div>
+    </div>`;
+}
+
+function moveUI(it, st) {
+  if (st === 'done' || ui.tab !== 'week') return '';
+  if (ui.moving !== it.key) return `<button class="text-btn" data-a="move" data-k="${it.key}">Move to another day</button>`;
+  return `<div class="days7" role="group" aria-label="Move to">${DAYS.map((n, i) => `<button data-a="moveTo" data-d="${i}" ${i === it.d ? 'disabled' : ''}>${n}</button>`).join('')}</div><button class="text-btn" data-a="move" data-k="${it.key}">Cancel</button>`;
+}
+function warnText(it, st) {
+  if (st === 'done' || st === 'passed') return '';
+  const hit = clash(it);
+  return hit ? `<p class="phase warn">Less than 48 hours from ${esc(defOf(hit).title)} on ${DAYS_LONG[hit.d]}. Fine now and then: go a little lighter if you feel it.</p>` : '';
 }
 
 function itemCard(it) {
-  const def = SESSIONS[it.id], st = status(it), dt = dateOf(it.c, it.d), isToday = dt === today();
+  const def = defOf(it), st = status(it), dt = dateOf(it.c, it.d), isToday = dt === today();
   const when = DAYS_LONG[it.d] + (isToday ? ', today' : '');
   const log = S.logs[it.key];
+  if (it.id === 'custom') {
+    const n = log ? log.moves.length : 0, rep = it.replaces ? SESSIONS[it.replaces.split(':')[1]].title.toLowerCase() : '';
+    return `<h2>${esc(it.name)}</h2>
+      <p class="meta">${when} · ${def.sub}<br>${n ? n + (n > 1 ? ' moves' : ' move') + ' entered' : 'No moves entered yet'}${rep ? ' · replaces ' + rep : ''}</p>${warnText(it, st)}
+      ${st === 'done' ? `<p class="done-line">${IC.check} Done</p><button class="text-btn" data-a="cEdit" data-k="${it.key}">Edit what you logged</button>`
+        : `<button class="start" data-a="start" data-id="custom" data-c="${it.c}" data-k="${it.key}">${n ? 'Open session' : 'Add the moves'}</button>`}
+      ${moveUI(it, st)}<button class="text-btn" data-a="cRemove" data-k="${it.key}">${ui.confirmRemove === it.key ? 'Tap again to remove' : 'Remove this session'}</button>`;
+  }
   const remove = it.extra && st !== 'done' ? `<button class="text-btn" data-a="remove" data-xk="${it.xk}">Remove</button>` : '';
   if (def.simple) {
     return `<h2>${def.title}</h2><p class="meta">${when} · ${def.sub}</p>
       <ul class="notes">${PLAN.swimNotes.map((n) => `<li>${n}</li>`).join('')}</ul>
       ${st === 'done' ? `<p class="done-line">${IC.check} Done</p><button class="text-btn" data-a="undo" data-k="${it.key}">Undo</button>`
-        : `<button class="start" data-a="simple" data-k="${it.key}" data-id="${it.id}" data-c="${it.c}">Mark swim as done</button>`}${remove}`;
+        : `<button class="start" data-a="simple" data-k="${it.key}" data-id="${it.id}" data-c="${it.c}">Mark swim as done</button>`}${moveUI(it, st)}${remove}`;
   }
   const sled = log ? log.sled : sledFor(it.c, it.id);
   const b = build(it.id, log ? log.week : planWeek(it.c), sled);
@@ -286,21 +350,22 @@ function itemCard(it) {
   return `<h2>${def.title}</h2>
     <p class="meta">${when} · ${def.sub}<br>${b.main.length} moves · about ${minutes(b)} min${def.home ? ' · at home' : ''}</p>
     <p class="phase">${it.id === 'cuff' ? 'Cuff pressure this week: ' + PLAN.cuffPressure(planWeek(it.c)) + '% of the measured limit.' : b.ph.note}</p>
+    ${warnText(it, st)}
     <div class="row">${seg}${def.bands ? '<span class="pill">Bring your bands</span>' : ''}</div>
-    ${action}${remove}`;
+    ${action}${moveUI(it, st)}${remove}`;
 }
 
 /* ---------- Session run ---------- */
 function renderToday() {
   const log = S.active && S.logs[S.active];
-  if (log && !log.done) return renderRun(log);
+  if (log && !log.done) return log.id === 'custom' ? renderCustom(log) : renderRun(log);
   if (log && log.done && ui.summary) return renderSummary(log);
   const c = curWeek(), t = today();
   const d = (parse(t).getDay() + 6) % 7;
   const its = c >= 0 ? items(c)[d] : [];
   const head = `<header class="top plain"><div><h1>Today</h1><p>${DAYS_LONG[d]} ${nice(t)}</p></div></header>`;
   if (!its.length) return head + `<section class="card gap c-rest"><h2>Nothing planned today</h2><p class="meta">Rest, or open the Week tab to move a session.</p><button class="ghost" data-a="tab" data-t="week">Open the week</button></section>`;
-  return head + its.map((it) => `<section class="card c-${SESSIONS[it.id].color} gap">${itemCard(it)}</section>`).join('');
+  return head + its.map((it) => `<section class="card c-${defOf(it).color} gap">${itemCard(it)}</section>`).join('');
 }
 
 function prepList(ids, done, which) {
@@ -361,12 +426,42 @@ function renderRun(log) {
     </main>` + foot(true, i === n - 1 ? 'Cool-down' : 'Next move');
 }
 
+function renderCustom(log) {
+  const d = defOf(log);
+  const bar = `<div class="run-head"><header class="run-top c-${d.color}"><button class="nav-btn" data-a="close" aria-label="Close and keep what you entered">${IC.left}</button>
+    <div><h1>${esc(log.name)} · ${d.sub}</h1></div></header></div>`;
+  const moves = log.moves.map((mv, i) => {
+    const e = exOf(mv.ex), weighted = e.kind === 'load' || e.kind === 'sled', shape = weighted ? '' : 'no-w', unit = e.kind === 'time' ? 'seconds' : 'reps';
+    const rows = mv.sets.map((s, k) => `<div class="cset ${shape}">
+        ${weighted ? `<input class="field" type="number" inputmode="decimal" min="0" step="0.5" value="${s.w || 0}" data-c="cw" data-i="${i}" data-k="${k}" aria-label="Set ${k + 1} weight in kilograms">` : ''}
+        <input class="field" type="number" inputmode="numeric" min="0" step="1" value="${s.r}" data-c="cr" data-i="${i}" data-k="${k}" aria-label="Set ${k + 1} ${unit}">
+        <button class="done-btn" data-a="cSet" data-i="${i}" data-k="${k}" aria-pressed="${s.done}" aria-label="Set ${k + 1} done">${s.done ? IC.check : 'Done'}</button>
+        <button class="x" data-a="cDelSet" data-i="${i}" data-k="${k}" aria-label="Remove set ${k + 1}">${IC.x}</button>
+      </div>`).join('');
+    return `<section class="mv"><div class="mv-head"><h3>${esc(e.name)}</h3><button class="text-btn" data-a="cDelMove" data-i="${i}">Remove</button></div>
+      <div class="cset head ${shape}" aria-hidden="true">${weighted ? '<span>Weight, kg</span>' : ''}<span>${e.kind === 'time' ? 'Seconds' : 'Reps'}</span><span></span><span></span></div>
+      ${rows}<button class="text-btn" data-a="cAddSet" data-i="${i}">Add a set</button></section>`;
+  }).join('');
+  const byName = (a, b) => a[1].name.localeCompare(b[1].name);
+  const opts = Object.entries(EX).filter((e) => !e[0].startsWith('cuff')).sort(byName).concat(Object.entries(S.customEx).sort(byName))
+    .map((e) => `<option value="${e[0]}">${esc(e[1].name)}</option>`).join('');
+  return bar + `<main class="run"><h2>${esc(log.name)}</h2>
+      <p class="meta">Enter the moves before you go, or fill them in afterward. Tick the sets you did. If you tick none, Finish counts every set as done.</p>
+      ${moves}
+      <section class="mv"><h3>Add a move</h3><div class="form">
+        <label>From the plan<select class="field" id="cpick"><option value="">Choose a move</option>${opts}</select></label>
+        <label>Or a new move<input class="field" id="cnew" type="text" maxlength="40" placeholder="For example, sissy squat" autocomplete="off"></label>
+        <button class="ghost full" data-a="cAddMove">Add move</button></div></section>
+    </main>
+    <footer class="run-foot"><button class="ghost" data-a="cTickAll">Tick all</button><button class="start c-${d.color}" data-a="cFinish">Finish session</button></footer>`;
+}
+
 function renderSummary(log) {
-  const b = build(log.id, log.week, log.sled);
+  const b = log.id === 'custom' ? { def: defOf(log), main: log.moves } : build(log.id, log.week, log.sled);
   const sets = log.moves.reduce((t, mv) => t + (mv.sets ? mv.sets.filter((s) => s.done).length : 0), 0);
   const mins = Math.max(1, Math.round((log.finishedAt - log.startedAt) / 6e4));
-  return `<header class="top plain"><div><h1>Session done</h1><p>${b.def.title} · ${short(log.date)}</p></div></header>
-    <section class="card gap c-${b.def.color}"><h2>${mins} min</h2><p class="meta">${sets} sets logged across ${b.main.length} moves.</p>
+  return `<header class="top plain"><div><h1>Session done</h1><p>${esc(b.def.title)} · ${short(log.date)}</p></div></header>
+    <section class="card gap c-${b.def.color}"><h2>${log.id === 'custom' ? sets + ' sets' : mins + ' min'}</h2><p class="meta">${sets} sets logged across ${b.main.length} moves.</p>
     ${b.def.leg ? '<p class="phase">Tomorrow morning the app asks for your knee score. It uses the answer to set the next leg weights.</p>' : ''}
     <button class="start" data-a="closeSummary">Back to the week</button></section>`;
 }
@@ -388,20 +483,20 @@ function renderProgress() {
   logs.forEach((l) => (l.moves || []).forEach((mv) => {
     const sets = (mv.sets || []).filter((s) => s.done);
     if (!sets.length) return;
-    const e = EX[mv.ex], weighted = e.kind === 'load' || e.kind === 'sled';
+    const e = exOf(mv.ex), weighted = e.kind === 'load' || e.kind === 'sled';
     const v = Math.max.apply(null, sets.map((s) => (weighted ? s.w : s.r)));
     (by[mv.ex] = by[mv.ex] || []).push({ d: l.date, v, unit: weighted ? 'kg' : e.kind === 'time' ? 's' : 'reps' });
   }));
-  const gym = logs.filter((l) => !SESSIONS[l.id].simple).length, swims = logs.filter((l) => l.id === 'swim').length;
+  const gym = logs.filter((l) => !defOf(l).simple).length, swims = logs.filter((l) => l.id === 'swim').length;
   const kp = logs.filter((l) => typeof S.knee[l.key] === 'number').map((l) => ({ d: l.date, v: S.knee[l.key] }));
   let out = `<header class="top plain"><div><h1>Progress</h1><p>${gym} gym sessions · ${swims} swims</p></div></header>`;
   if (!gym) return out + `<section class="card gap c-rest"><h2>No sessions yet</h2><p class="meta">Each move gets a chart here after you log it once. The scale of each chart stays fixed, so week 1 and week 12 compare fairly.</p></section>`;
   if (kp.length) out += `<section class="pc"><h2>Knee score, morning after</h2><p>Latest ${kp[kp.length - 1].v} · your normal is ${S.baseline}</p>${chart(kp, 10, x0, x1, S.baseline)}</section>`;
-  Object.keys(EX).filter((id) => by[id]).forEach((id) => {
+  Object.keys(EX).concat(Object.keys(S.customEx)).filter((id) => by[id]).forEach((id) => {
     const p = by[id], first = p[0].v, last = p[p.length - 1].v, u = p[0].unit;
     const top = Math.max.apply(null, p.map((q) => q.v));
     const yMax = u === 'kg' ? Math.max(10, Math.ceil(top * 1.5 / 10) * 10) : Math.max(10, Math.ceil(top * 1.3 / 5) * 5);
-    out += `<section class="pc"><h2>${EX[id].name}</h2><p>${first === last ? first + ' ' + u : first + ' → ' + last + ' ' + u} · ${p.length} session${p.length > 1 ? 's' : ''}</p>${chart(p, yMax, x0, x1)}</section>`;
+    out += `<section class="pc"><h2>${esc(exOf(id).name)}</h2><p>${first === last ? first + ' ' + u : first + ' → ' + last + ' ' + u} · ${p.length} session${p.length > 1 ? 's' : ''}</p>${chart(p, yMax, x0, x1)}</section>`;
   });
   return out;
 }
@@ -465,8 +560,60 @@ function activeCtx() {
 }
 const ACT = {
   tab(el) { ui.tab = el.dataset.t; ui.summary = false; ui.confirmReset = false; },
-  week(el) { ui.view = Math.max(0, ui.view + +el.dataset.n); ui.sel = null; },
-  day(el) { ui.fromD = ui.sel ? ui.sel.d : undefined; ui.sel = { c: ui.view, d: +el.dataset.d }; return true; },
+  week(el) { ui.view = Math.max(0, ui.view + +el.dataset.n); ui.sel = null; ui.form = null; ui.moving = null; },
+  day(el) { ui.fromD = ui.sel ? ui.sel.d : undefined; ui.sel = { c: ui.view, d: +el.dataset.d }; ui.form = null; ui.moving = null; ui.confirmRemove = null; return true; },
+  move(el) { ui.moving = ui.moving === el.dataset.k ? null : el.dataset.k; return true; },
+  moveTo(el) { moveItem(ui.moving, +el.dataset.d); ui.fromD = ui.sel.d; ui.sel = { c: ui.view, d: +el.dataset.d }; ui.moving = null; return true; },
+  cform() { ui.form = { name: '', type: 'legs', rep: '' }; return true; },
+  cformType(el) { readForm(); ui.form.type = el.dataset.v; return true; },
+  cformCancel() { ui.form = null; return true; },
+  cformSave() {
+    readForm();
+    const f = ui.form, c = ui.view, w = wk(c), cid = Date.now().toString(36), key = c + ':c:' + cid, name = f.name || 'Custom session';
+    w.custom = w.custom || {}; w.custom[cid] = { d: ui.sel.d, name, type: f.type, replaces: f.rep || null };
+    if (f.rep) { w.replaced = w.replaced || {}; w.replaced[f.rep] = cid; }
+    S.logs[key] = { id: 'custom', name, type: f.type, c, key, cid, week: Math.max(1, planWeek(c)), date: dateOf(c, ui.sel.d), startedAt: Date.now(), moves: [], done: false };
+    ui.form = null;
+    return true;
+  },
+  cRemove(el) {
+    const k = el.dataset.k;
+    if (ui.confirmRemove !== k) { ui.confirmRemove = k; return true; }
+    const log = S.logs[k], w = wk(log.c);
+    Object.keys(w.replaced || {}).forEach((r) => { if (w.replaced[r] === log.cid) delete w.replaced[r]; });
+    delete w.custom[log.cid]; if (w.moved) delete w.moved[k];
+    delete S.logs[k]; delete S.knee[k]; if (S.active === k) S.active = null;
+    ui.confirmRemove = null;
+    return true;
+  },
+  cEdit(el) { const log = S.logs[el.dataset.k]; log.done = false; S.active = log.key; ui.tab = 'today'; ui.summary = false; },
+  cAddMove() {
+    const log = S.logs[S.active], name = (document.getElementById('cnew').value || '').trim().slice(0, 40);
+    let id = document.getElementById('cpick').value;
+    if (name) {
+      const low = name.toLowerCase();
+      id = Object.keys(EX).find((k) => EX[k].name.toLowerCase() === low) || Object.keys(S.customEx).find((k) => S.customEx[k].name.toLowerCase() === low);
+      if (!id) { id = 'u' + Date.now().toString(36); S.customEx[id] = { name, kind: 'load', step: 2.5, start: 0 }; }
+    }
+    if (!id) return true;
+    const e = exOf(id), h = lastLog(id, log.key), weighted = e.kind === 'load' || e.kind === 'sled';
+    const w = !weighted ? null : h ? Math.max.apply(null, h.sets.map((s) => s.w || 0)) : e.start || 0;
+    const r = h ? Math.min.apply(null, h.sets.map((s) => s.r)) : e.kind === 'time' ? 30 : e.kind === 'sled' ? 1 : 10;
+    log.moves.push({ ex: id, effort: null, sets: [0, 1, 2].map(() => ({ w, r, done: false })) });
+    return true;
+  },
+  cDelMove(el) { S.logs[S.active].moves.splice(+el.dataset.i, 1); return true; },
+  cAddSet(el) { const sets = S.logs[S.active].moves[+el.dataset.i].sets, last = sets[sets.length - 1] || { w: 0, r: 10 }; sets.push({ w: last.w, r: last.r, done: false }); return true; },
+  cDelSet(el) { S.logs[S.active].moves[+el.dataset.i].sets.splice(+el.dataset.k, 1); return true; },
+  cSet(el) { const s = S.logs[S.active].moves[+el.dataset.i].sets[+el.dataset.k]; s.done = !s.done; return true; },
+  cTickAll() { S.logs[S.active].moves.forEach((mv) => mv.sets.forEach((s) => { s.done = true; })); return true; },
+  cFinish() {
+    const log = S.logs[S.active], all = [].concat.apply([], log.moves.map((mv) => mv.sets));
+    if (!all.some((s) => s.done)) all.forEach((s) => { s.done = true; }); // filled in afterward without ticking
+    const it = [].concat.apply([], items(log.c)).find((x) => x.key === log.key), slot = it ? dateOf(log.c, it.d) : today();
+    log.date = slot < today() ? slot : today();
+    log.done = true; log.finishedAt = Date.now(); ui.summary = true;
+  },
   shift() { wk(ui.view).pattern = 'shift'; ui.sel = null; return true; },
   add(el) { const w = wk(ui.view); w.extra = w.extra || {}; w.extra[ui.sel.d + ':' + el.dataset.id] = 1; return true; },
   remove(el) { delete wk(ui.view).extra[el.dataset.xk]; return true; },
@@ -522,7 +669,13 @@ const ACT = {
   },
   reset() { if (!ui.confirmReset) { ui.confirmReset = true; return true; } S = fresh(); ui.confirmReset = false; ui.view = null; ui.sel = null; },
 };
+function readForm() { // keep what was typed in the custom-session form across a redraw
+  const n = document.getElementById('cname'), r = document.getElementById('crep');
+  if (n) ui.form.name = n.value.trim().slice(0, 24);
+  if (r) ui.form.rep = r.value;
+}
 document.addEventListener('click', (ev) => {
+  if (drag.block && Date.now() - drag.block < 500) { ev.preventDefault(); return; } // the tap that ends a drag
   const el = ev.target.closest('[data-a]');
   if (!el || el.disabled) return;
   const keep = ACT[el.dataset.a](el);
@@ -531,8 +684,21 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('change', (ev) => {
   const el = ev.target, c = el.dataset.c;
   if (!c) return;
-  if (c === 'pattern') { wk(ui.view).pattern = el.value; ui.sel = null; }
-  else if (c === 'layout') { wk(ui.view).layout = el.value; S.layout = el.value; ui.sel = null; }
+  if (c === 'cw' || c === 'cr') { // typed straight into a custom session: save without redrawing, so the keyboard stays open
+    const s = S.logs[S.active].moves[+el.dataset.i].sets[+el.dataset.k], v = parseFloat(el.value), ok = isFinite(v) && v >= 0;
+    if (c === 'cw') s.w = ok ? v : 0; else s.r = ok ? Math.round(v) : 0;
+    save();
+    return;
+  }
+  if (c === 'pattern' || c === 'layout') {
+    const w = wk(ui.view);
+    if (w.moved && Object.keys(w.moved).length) {
+      if (!window.confirm('This puts back the sessions you moved by hand this week. Continue?')) { render(true); return; }
+      delete w.moved;
+    }
+    if (c === 'pattern') w.pattern = el.value; else { w.layout = el.value; S.layout = el.value; }
+    ui.sel = null;
+  }
   else if (c === 'off') wk(ui.view).off = el.checked;
   else if (c === 'start') { if (el.value) { S.start = el.value; ui.view = null; ui.sel = null; } }
   else if (c === 'restore') {
@@ -551,6 +717,60 @@ function alertMsg() {
   const p = document.createElement('p'); p.className = 'banner'; p.setAttribute('role', 'status'); p.textContent = ui.msg; ui.msg = null;
   app.insertBefore(p, app.children[1] || null);
 }
+
+/* ---------- Drag a session to another day ---------- */
+const drag = { timer: null, key: null, on: false, ghost: null, src: null, col: null, x: 0, y: 0, block: 0 };
+function dragPlace(x, y) {
+  const g = drag.ghost;
+  g.style.transform = 'translate(' + (x - g.offsetWidth / 2) + 'px,' + (y - g.offsetHeight * 0.7) + 'px)';
+  const el = document.elementFromPoint(x, y), col = el && el.closest('.col');
+  document.querySelectorAll('.col.drop').forEach((e) => e.classList.remove('drop'));
+  if (col) col.classList.add('drop');
+  drag.col = col ? +col.dataset.d : null;
+}
+function dragEnd(drop) {
+  clearTimeout(drag.timer);
+  if (drag.on) {
+    drag.ghost.remove();
+    document.body.classList.remove('dragging');
+    drag.block = Date.now();
+    if (drop && drag.col !== null) { moveItem(drag.key, drag.col); ui.fromD = ui.sel ? ui.sel.d : undefined; ui.sel = { c: ui.view, d: drag.col }; ui.moving = null; save(); }
+    render(true);
+  }
+  drag.on = false; drag.key = null; drag.ghost = null; drag.col = null;
+}
+document.addEventListener('pointerdown', (ev) => {
+  const b = ev.target.closest('.grid .blk[data-k]');
+  if (!b || ui.tab !== 'week' || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+  drag.key = b.dataset.k; drag.x = ev.clientX; drag.y = ev.clientY;
+  drag.timer = setTimeout(() => { // a held press lifts the block; a quick tap still selects the day
+    const r = b.getBoundingClientRect(), g = b.cloneNode(true);
+    g.classList.add('ghost-blk'); g.style.width = r.width + 'px'; g.style.height = r.height + 'px';
+    document.body.appendChild(g); b.classList.add('lifting'); document.body.classList.add('dragging');
+    drag.ghost = g; drag.on = true;
+    dragPlace(drag.x, drag.y);
+    try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) { /* no vibration */ }
+  }, ev.pointerType === 'mouse' ? 160 : 350);
+});
+document.addEventListener('pointermove', (ev) => {
+  if (!drag.key) return;
+  if (!drag.on) { if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) > 10) { clearTimeout(drag.timer); drag.key = null; } return; }
+  drag.x = ev.clientX; drag.y = ev.clientY;
+  dragPlace(ev.clientX, ev.clientY);
+});
+document.addEventListener('pointerup', () => { if (drag.key) dragEnd(true); });
+document.addEventListener('pointercancel', () => { if (drag.key) dragEnd(false); });
+document.addEventListener('touchmove', (ev) => { if (drag.on) ev.preventDefault(); }, { passive: false }); // stop the page scrolling under a drag
+document.addEventListener('contextmenu', (ev) => { if (ev.target.closest('.grid')) ev.preventDefault(); });
+
+// Coming back to the app on a new day: jump to today, unless a session is on screen.
+let shownOn = today();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || shownOn === today()) return;
+  shownOn = today();
+  if (ui.tab === 'today' && S.active && S.logs[S.active] && !S.logs[S.active].done) return;
+  ui.view = null; ui.sel = null; render();
+});
 
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

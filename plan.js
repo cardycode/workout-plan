@@ -52,6 +52,22 @@ const EX = {
   calf:      { name: 'Calf raise', kind: 'load', step: 2, start: 0, video: YT('KRJIKsY02nE'), cue: 'Up for one second, pause, down for two. Weight 0 means bodyweight.' },
   slcalf:    { name: 'Single-leg calf raise', kind: 'body', side: true, video: YT('KRJIKsY02nE'), cue: 'One leg at a time, hand on a wall for balance.' },
 
+  // ----- Home versions (bands, door hook, mat, dumbbell pairs of 1.5, 3, and 6 kg, a 6 kg ball, a yoga ball) -----
+  // max = the heaviest weight in the house. At that weight the app asks for slower reps instead of more load.
+  hpulldown: { name: 'Kneeling band pulldown', kind: 'body', video: YTS('kneeling band lat pulldown door anchor'), cue: 'Band on the door hook, at the top of the door. Kneel, pull your elbows down to your sides, and return over three seconds.' },
+  hpress:    { name: 'Dumbbell shoulder press, home', kind: 'load', step: 1.5, start: 6, max: 6, video: YT('WKEl69bIGus'), cue: 'Weight is per dumbbell. Sit or stand tall. Press up, then lower over three seconds.' },
+  hrow:      { name: 'Seated band row', kind: 'body', video: YTS('seated resistance band row door anchor'), cue: 'Band on the door hook, low. Sit tall, pull to your stomach, and squeeze your shoulder blades together.' },
+  hfacepull: { name: 'Band face pull', kind: 'body', video: YTS('resistance band face pull door anchor'), cue: 'Band on the door hook at face height. Pull toward your eyes with elbows high.' },
+  hlatraise: { name: 'Dumbbell lateral raise, home', kind: 'load', step: 1.5, start: 3, max: 6, video: YT('XPPfnSEATJA'), cue: 'Weight is per dumbbell. Lift to shoulder height, lower over three seconds.' },
+  hpallof:   { name: 'Band Pallof press', kind: 'body', side: true, video: YTS('resistance band pallof press'), cue: 'Side-on to the door hook. Press your hands straight out and do not let your body turn.' },
+  hgoblet:   { name: 'Goblet squat to a chair', kind: 'load', step: 6, start: 6, max: 12, video: YTS('goblet box squat to chair beginner'), cue: 'Hold the 6 kg ball at your chest, or both 6 kg dumbbells for 12 kg. Three seconds down, touch the chair, drive up. Knees track over your toes.' },
+  hkneeext:  { name: 'Banded seated knee extension', kind: 'body', side: true, video: YTS('seated resistance band knee extension'), cue: 'Sit on a chair, band from the chair leg to your ankle. Two seconds up, one-second squeeze, three seconds down.' },
+  hballcurl: { name: 'Yoga ball hamstring curl', kind: 'body', video: YTS('stability ball hamstring curl how to'), cue: 'Heels on the ball, hips up. Curl the ball toward you, then roll it out slowly. Keep your hips level.' },
+  hthrust:   { name: 'Sofa hip thrust', kind: 'load', step: 6, start: 6, max: 12, video: YT('UmY5lVwpycE'), cue: 'Shoulder blades on the sofa, the 6 kg ball on your hips, a band above your knees. Push through your heels and squeeze for two seconds at the top.' },
+  hsideraise:{ name: 'Banded side-lying leg raise', kind: 'body', side: true, video: YTS('side lying hip abduction resistance band'), cue: 'Band above your knees. Lift the top leg with toes pointing forward, pause, and lower slowly.' },
+  hsplit:    { name: 'Supported split squat, home', kind: 'load', step: 1.5, start: 3, max: 6, side: true, video: YT('fJ0gIh1svLE'), cue: 'Weight is per dumbbell. One hand on a wall or chair if you need it. Three seconds down. Weight 0 means bodyweight.' },
+  hslrdl:    { name: 'Single-leg Romanian deadlift', kind: 'load', step: 1.5, start: 6, max: 6, side: true, video: YTS('supported single leg romanian deadlift dumbbell'), cue: 'One dumbbell, the other hand on a wall. Soft knee, push your hips back, flat back.' },
+
   // ----- Home cuff session -----
   cuffsquat: { name: 'Cuff goblet squat', kind: 'load', step: 1, start: 0, video: YT('lt9BKstdwdU'), cue: 'Cuff on. Bodyweight or up to 3 kg. Two seconds down, one second up.' },
   cufftke:   { name: 'Cuff banded knee extension', kind: 'body', side: true, video: YT('ZY09wd68TFI'), cue: 'Cuff on. Band behind the knee, straighten and squeeze. Two-second tempo.' },
@@ -88,6 +104,8 @@ const PREP = {
   calfstr:  { name: 'Calf stretch', dose: '30 s each side', video: YTS('standing calf stretch wall how to') },
   latstr:   { name: "Child's pose lat stretch", dose: '45 s each side', video: YT('BBZOrpOymEc') },
   pecstr:   { name: 'Doorway chest stretch', dose: '45 s each side', video: YT('bZ-eaBPOGiM') },
+  march3:   { name: 'Brisk march on the spot', dose: '3 min', video: '' },
+  march4:   { name: 'March on the spot, or walk backward along a hallway', dose: '4 min', video: '' },
   cuffon:   { name: 'Measure pressure in the SAGA app and fit the cuff', dose: 'High on the thigh, on skin', video: '' },
 };
 
@@ -109,6 +127,20 @@ const SESSIONS = {
       m('pallof', 2, 10, 10, 45),
     ],
     cool: () => ['latstr', 'pecstr'],
+    atHome: {
+      kit: 'bands, the door hook, and the 6 kg and 3 kg dumbbells',
+      warm: () => ['march3', 'catcow', 'openbook', 'pullwarm'],
+      main: () => [
+        m('hpulldown', 3, 10, 15, 90),
+        m('hpress', 3, 10, 15, 90),
+        m('hrow', 3, 10, 15, 90),
+        m('hfacepull', 2, 12, 15, 60),
+        m('hlatraise', 2, 12, 15, 60),
+        m('bandrot', 2, 12, 15, 45),
+        m('hpallof', 2, 10, 10, 45),
+      ],
+      cool: () => ['latstr', 'pecstr'],
+    },
   },
   leg1: {
     title: 'Leg day 1', sub: 'quad strength', color: 'legs', bands: true, leg: true, sledSwitch: true,
@@ -123,6 +155,19 @@ const SESSIONS = {
       m('sideplank', 2, 30, 30, 30),
     ],
     cool: () => ['couch', 'hip9090', 'calfstr'],
+    atHome: {
+      kit: 'bands, a chair, the 6 kg ball or dumbbells, the yoga ball, and a mat',
+      warm: () => ['march4', 'tke', 'sidestep', 'clamwarm', 'tib'],
+      main: () => [
+        m('hgoblet', 3, 10, 15, 90),
+        m('hkneeext', 3, 15, 20, 60, { halfRange: true }),
+        m('hballcurl', 3, 8, 12, 75),
+        m('hthrust', 3, 12, 15, 90),
+        m('hsideraise', 2, 15, 15, 45),
+        m('sideplank', 2, 30, 30, 30),
+      ],
+      cool: () => ['couch', 'hip9090', 'calfstr'],
+    },
   },
   leg2: {
     title: 'Leg day 2', sub: 'single-leg control', color: 'legs', bands: true, leg: true, sledSwitch: true,
@@ -136,6 +181,19 @@ const SESSIONS = {
       m('calf', 2, 12, 15, 45),
     ],
     cool: () => ['couch', 'hip9090', 'calfstr'],
+    atHome: {
+      kit: 'bands, the door hook, your step, the dumbbells, and a mat',
+      warm: () => ['march4', 'tke', 'monster', 'clamwarm', 'tib', 'balance'],
+      main: () => [
+        m('spanish', 3, 30, 40, 45),
+        m('hsplit', 3, 8, 10, 75),
+        m('patrick', 3, 8, 8, 60),
+        m('hslrdl', 3, 8, 10, 75),
+        m('slbridge', 2, 10, 12, 45),
+        m('slcalf', 2, 12, 15, 45),
+      ],
+      cool: () => ['couch', 'hip9090', 'calfstr'],
+    },
   },
   cuff: {
     title: 'Home cuff session', sub: 'light quad work with the cuff', color: 'cuff', leg: true, home: true,

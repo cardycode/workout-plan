@@ -85,11 +85,27 @@ function items(c) {
 }
 function moveItem(key, d) { const w = wk(+key.split(':')[0]); w.moved = w.moved || {}; w.moved[key] = d; }
 const dateOf = (c, d) => addDays(S.start, c * 7 + d);
+// A session is started once its clock runs or a set is logged. Opening it to read the plan does not count.
+const isStarted = (log) => log.id === 'custom' || !!log.t0 || !!log.editing || (!!log.moves && log.moves.some((mv) => mv.sets && mv.sets.some((x) => x.done)));
+const elapsed = (log) => (log.acc || 0) + (log.runFrom ? Date.now() - log.runFrom : 0);
+function minsOf(log) { // session length in minutes without paused time; older logs have only a start and an end
+  const d = log.dur != null ? log.dur : (log.finishedAt || 0) - (log.startedAt || 0);
+  return d > 0 ? Math.max(1, Math.round(d / 6e4)) : null;
+}
+function startClock(log) { // start the workout clock, or resume it after a pause
+  if (log.editing || log.done) return;
+  if (!log.t0) { log.t0 = Date.now(); log.startedAt = log.t0; log.acc = 0; log.runFrom = log.t0; log.date = today(); }
+  else if (!log.runFrom) log.runFrom = Date.now();
+}
+function finishLog(log) {
+  if (log.editing) { delete log.editing; log.done = true; return; } // a corrected past session keeps its date and length
+  log.dur = elapsed(log); log.runFrom = null; log.done = true; log.finishedAt = Date.now();
+}
 function status(it) {
   const log = S.logs[it.key];
   if (log && log.done) return 'done';
   if ((S.weeks[it.c] || {}).pass && S.weeks[it.c].pass[it.key]) return 'passed';
-  if (log) return 'started';
+  if (log && isStarted(log)) return 'started';
   const dt = dateOf(it.c, it.d), t = today();
   return dt < t ? 'missed' : dt === t ? 'today' : 'upcoming';
 }
@@ -223,6 +239,7 @@ const IC = {
   play: '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>',
   swap: '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h11l-3-3M15 12H4l3 3"/></svg>',
 };
+IC.pause = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M3 2h3v10H3zM8 2h3v10H8z"/></svg>';
 IC.list = '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 4.5h12M3 9h12M3 13.5h12"/></svg>';
 IC.x ='<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>';
 const kg = (w) => (Math.round(w * 100) / 100) + ' kg';
@@ -260,7 +277,7 @@ function renderWeek() {
     let blocks = its.map((it) => {
       const st = status(it);
       const df = defOf(it), lg = S.logs[it.key], hm = it.id !== 'custom' && homeFor(it, lg), sled = !hm && df.sledSwitch && (lg ? lg.sled : sledFor(c, it.id));
-      return `<span class="blk ${df.color} ${st}" ${st === 'done' ? '' : 'data-k="' + it.key + '"'}>${st === 'done' ? IC.check : ''}<span>${it.id === 'custom' ? esc(it.name) : BLOCK[it.id]}${st === 'passed' ? '<br>passed' : hm ? '<br>home' : sled ? '<br>sled' : ''}</span></span>`;
+      return `<span class="blk ${df.color} ${st}" ${st === 'done' ? '' : 'data-k="' + it.key + '"'}>${st === 'done' ? IC.check : ''}<span>${it.id === 'custom' ? esc(it.name) : BLOCK[it.id]}${st === 'passed' ? (dt < t ? '<br>missed' : '<br>passed') : hm ? '<br>home' : sled ? '<br>sled' : ''}</span></span>`;
     }).join('');
     if (!blocks) blocks = '<span class="free">Rest</span>';
     grid += `<button class="col ${i === d ? 'sel c-' + col : ''} ${dt === t ? 'is-today' : ''}" data-a="day" data-d="${i}" aria-pressed="${i === d}" aria-label="${DAYS_LONG[i]} ${nice(dt)}${dt === t ? ', today' : ''}">
@@ -356,14 +373,17 @@ function itemCard(it) {
       <button data-a="sled" ${lk} data-id="${it.id}" data-v="0" aria-pressed="${!sled}" ${locked ? 'disabled' : ''}>No sled</button></div>` : '';
   let action;
   if (st === 'done') {
-    const mins = log.finishedAt ? Math.max(1, Math.round((log.finishedAt - log.startedAt) / 6e4)) : null;
-    action = `<p class="done-line">${IC.check} Done${mins ? ' in ' + mins + ' min' : ''}</p>`;
+    const mins = minsOf(log);
+    action = `<p class="done-line">${IC.check} Done${mins ? ' in ' + mins + ' min' : ''}</p><button class="ghost full" data-a="viewLog" data-k="${it.key}">View session</button>`;
   } else if (st === 'passed') {
-    action = `<p class="done-line">Passed</p><button class="text-btn" data-a="pass" data-k="${it.key}">Undo pass</button>`;
+    action = `<p class="done-line">${dt < today() ? 'Missed' : 'Passed'}</p><button class="text-btn" data-a="pass" data-k="${it.key}">Undo</button>`;
   } else {
+    const logged = !!log && anyDone(log), past = dt < today(), ed = !!log && !!log.editing;
+    const side = ed ? '' : logged ? (past ? `<button class="text-btn" data-a="finishAs" data-k="${it.key}">Finish with what you logged</button>` : '')
+      : `<button class="text-btn" data-a="pass" data-k="${it.key}">${past ? 'Mark as missed' : 'Pass this session'}</button>`;
     const canShift = it.id === 'upper' && st === 'missed' && it.c === curWeek() && ((S.weeks[it.c] || {}).pattern || 'normal') === 'normal' && ui.tab === 'week';
-    action = `${canShift ? '<button class="ghost full" data-a="shift">Move the week: legs Wed, upper Fri, legs Sun</button>' : ''}<button class="start" data-a="start" data-id="${it.id}" data-c="${it.c}" data-k="${it.key}">${st === 'started' ? 'Continue session' : 'Start session'}</button>
-      ${st === 'started' ? '' : `<button class="text-btn" data-a="pass" data-k="${it.key}">Pass this session</button>`}`;
+    action = `${canShift ? '<button class="ghost full" data-a="shift">Move the week: legs Wed, upper Fri, legs Sun</button>' : ''}<button class="start" data-a="start" data-id="${it.id}" data-c="${it.c}" data-k="${it.key}">${ed ? 'Continue editing' : st === 'started' ? 'Continue session' : 'Open session'}</button>
+      ${side}`;
   }
   return `<h2>${def.title}</h2>
     <p class="meta">${when} · ${def.sub}<br>${b.main.length} moves · about ${minutes(b)} min${def.home || home ? ' · at home' : ''}</p>
@@ -378,6 +398,7 @@ function itemCard(it) {
 
 /* ---------- Session run ---------- */
 function renderToday() {
+  if (ui.viewLog && S.logs[ui.viewLog]) return renderPast(S.logs[ui.viewLog]);
   const log = S.active && S.logs[S.active];
   if (log && !log.done) return log.id === 'custom' ? renderCustom(log) : renderRun(log);
   if (log && log.done && ui.summary) return renderSummary(log);
@@ -433,6 +454,8 @@ function switchSled(log, v) { // change the sled choice of a started session and
   log.sled = v; ui.plan = log.key; ui.rest = null; ui.over = false; ui.confirmFinish = false; ui.confirmSwap = false;
 }
 
+const clockText = (log) => !log.t0 ? 'Start' : log.runFrom ? Math.floor(elapsed(log) / 6e4) + ' min' : 'Paused';
+
 function renderRun(log) {
   const b = bl(log), n = b.main.length, step = log.step, plan = ui.plan === log.key;
   const said = { done: ', done', part: ', started', '': '' };
@@ -442,13 +465,13 @@ function renderRun(log) {
   }).join('');
   const isMove = !plan && step > 0 && step <= n;
   const bar = `<div class="run-head"><header class="run-top c-${b.def.color}"><button class="nav-btn" data-a="close" aria-label="Close session and keep progress">${IC.left}</button>
-    <h1>${b.def.title}${isMove ? ' · move ' + step + ' of ' + n : ''}</h1>
+    <h1>${b.def.title}${log.editing ? ' · editing' : isMove ? ' · ' + step + ' of ' + n : ''}</h1>
+    ${log.editing || (plan && !log.t0) ? '<span></span>' : `<button class="clock" data-a="clock" id="clock" aria-label="${!log.t0 ? 'Start the workout clock' : log.runFrom ? 'Pause the workout clock' : 'Resume the workout clock'}"><span id="clock-t">${clockText(log)}</span>${log.t0 && log.runFrom ? IC.pause : IC.play}</button>`}
     <nav class="steps" aria-label="Session steps"><button class="ov" data-a="plan" aria-pressed="${plan}" aria-label="Session plan">${IC.list}</button>${segs}</nav></header>
     ${isMove ? '<div class="rest" id="rest" role="timer"><span id="rest-l"></span><button class="text-btn" data-a="skiprest" id="rest-s" hidden>Skip</button></div>' : ''}</div>`;
   const foot = (back, next) => `<footer class="run-foot">${back ? `<button class="ghost" data-a="step" data-n="-1">Back</button>` : '<span></span>'}
     <button class="start c-${b.def.color}" data-a="step" data-n="1">${next}</button></footer>`;
   if (plan) {
-    const untouched = step === 0 && !Array.from({ length: n + 2 }, (_, s) => stepState(log, b, s)).some(Boolean);
     const row = (s, num, title, sub) => {
       const st = stepState(log, b, s);
       return `<li><button class="${st}" data-a="goto" data-s="${s}"><span class="num">${st === 'done' ? IC.check : num}</span><span class="tx"><strong>${title}</strong><span>${sub}${st === 'done' ? ' · done' : ''}</span></span>${IC.right}</button></li>`;
@@ -459,19 +482,21 @@ function renderRun(log) {
       const k = mv.sets ? mv.sets.filter((x) => x.done).length : 0;
       return row(i + 1, i + 1, e.name, (w !== null ? kg(w) + ' · ' : '') + doseText(slot, mv.ex) + (k && k < mv.sets.length ? ' · ' + k + ' of ' + mv.sets.length + ' sets done' : ''));
     }).join('');
-    const lock = b.def.sledSwitch && !b.home ? sledLock(log) : null, hlock = anyDone(log);
+    const ed = !!log.editing, lock = b.def.sledSwitch && !b.home && !ed ? sledLock(log) : null, hlock = !ed && anyDone(log);
     const seg = b.def.sledSwitch && !b.home ? `<div class="seg" role="group" aria-label="Sled">
         <button data-a="sled" data-k="${log.key}" data-v="1" aria-pressed="${log.sled}" ${lock ? 'disabled' : ''}>Sled</button>
         <button data-a="sled" data-k="${log.key}" data-v="0" aria-pressed="${!log.sled}" ${lock ? 'disabled' : ''}>No sled</button></div>` : '';
     const first = log.id === 'cuff' ? 'Set-up' : 'Warm-up';
     return bar + `<main class="run"><h2>Session plan</h2>
-        <p class="meta">${n} moves · about ${minutes(b)} min. Tap a line to open it.</p>
-        <div class="row">${b.def.atHome ? placeSeg(log.key, b.home, hlock) : ''}${seg}${b.def.bands && !b.home ? '<span class="pill">Bring your bands</span>' : ''}</div>
+        <p class="meta">${n} moves · about ${minutes(b)} min. Tap a line to look at it. ${log.editing ? 'Correct what you logged, then save.' : log.t0 ? '' : 'The clock starts when you tap Start workout.'}</p>
+        ${ed ? '' : `<div class="row">${b.def.atHome ? placeSeg(log.key, b.home, hlock) : ''}${seg}${b.def.bands && !b.home ? '<span class="pill">Bring your bands</span>' : ''}</div>`}
         ${b.home ? `<p class="meta">You need ${b.kit}.</p>` : ''}
         ${hlock && b.def.atHome ? '<p class="meta">Gym or home is locked because you logged a set.</p>' : ''}
         ${lock ? `<p class="meta">The sled choice is locked because you logged the ${lock.toLowerCase()}.</p>` : ''}
         <ol class="plan">${b.warm.length ? row(0, first[0], first, b.warm.length + ' items') : ''}${moves}${b.cool.length ? row(n + 1, 'C', 'Cool-down', b.cool.length + ' items') : ''}</ol>
-      </main><footer class="run-foot"><span></span><button class="start c-${b.def.color}" data-a="goto" data-s="${step}">${untouched ? 'Start ' + first.toLowerCase() : 'Continue session'}</button></footer>`;
+      </main><footer class="run-foot"><span></span>${log.editing ? `<button class="start c-${b.def.color}" data-a="saveEdit">Save changes</button>`
+        : log.t0 ? `<button class="start c-${b.def.color}" data-a="goto" data-s="${step}">Continue session</button>`
+        : `<button class="start c-${b.def.color}" data-a="begin">Start workout</button>`}</footer>`;
   }
   if (step === 0) {
     const extra = log.id === 'cuff'
@@ -483,7 +508,7 @@ function renderRun(log) {
     const miss = ui.confirmFinish ? unlogged(log) : [];
     const warn = miss.length ? `<div class="phase warn" role="alert"><strong>No sets logged for ${miss.length === 1 ? 'one move' : miss.length + ' moves'}.</strong> Open a move to log it, or finish anyway.
       <div class="row">${miss.map((i) => `<button class="ghost" data-a="goto" data-s="${i + 1}">${i + 1} · ${EX[log.moves[i].ex].name}</button>`).join('')}</div></div>` : '';
-    return bar + `<main class="run"><h2>Cool-down</h2>${warn}<p class="meta">About five minutes. Ease into each stretch.</p>${prepList(b.cool, log.cool, 'cool')}</main>` + foot(true, miss.length ? 'Finish anyway' : 'Finish session');
+    return bar + `<main class="run"><h2>Cool-down</h2>${warn}<p class="meta">About five minutes. Ease into each stretch.</p>${prepList(b.cool, log.cool, 'cool')}</main>` + foot(true, log.editing ? 'Save changes' : miss.length ? 'Finish anyway' : 'Finish session');
   }
   const i = step - 1, slot = b.main[i], mv = log.moves[i], e = EX[mv.ex];
   initSets(log, i, b);
@@ -495,7 +520,7 @@ function renderRun(log) {
   const shape = weighted ? '' : 'no-w';
   const head = `<div class="set head ${shape}" aria-hidden="true">${weighted ? '<span>Weight, kg</span>' : ''}<span>${e.kind === 'sled' ? 'Distance' : e.kind === 'time' ? 'Seconds' : 'Reps'}</span><span></span></div>`;
   const rows = head + mv.sets.map((s, k) => `<div class="set ${shape} ${s.done ? 'is-done' : ''}">
-      ${weighted ? `<div class="stp"><button data-a="adj" data-k="${k}" data-f="w" data-n="-1" aria-label="Less weight">−</button><output>${Math.round(s.w * 100) / 100}</output><button data-a="adj" data-k="${k}" data-f="w" data-n="1" aria-label="More weight">+</button></div>` : ''}
+      ${weighted ? `<div class="stp"><button data-a="adj" data-k="${k}" data-f="w" data-n="-1" aria-label="Less weight">−</button><input class="wt" type="number" inputmode="decimal" min="0" step="any" value="${Math.round((s.w || 0) * 100) / 100}" data-c="w" data-k="${k}" aria-label="Set ${k + 1} weight in kilograms"><button data-a="adj" data-k="${k}" data-f="w" data-n="1" aria-label="More weight">+</button></div>` : ''}
       ${e.kind === 'sled' ? '<span class="fixed">20 m</span>' : `<div class="stp"><button data-a="adj" data-k="${k}" data-f="r" data-n="-1" aria-label="Fewer">−</button><output>${s.r}</output><button data-a="adj" data-k="${k}" data-f="r" data-n="1" aria-label="More">+</button></div>`}
       <button class="done-btn" data-a="set" data-k="${k}" aria-pressed="${s.done}" aria-label="Set ${k + 1} done">${s.done ? IC.check : 'Done'}</button>
     </div>`).join('');
@@ -546,12 +571,39 @@ function renderCustom(log) {
     <footer class="run-foot"><button class="ghost" data-a="cTickAll">Tick all</button><button class="start c-${d.color}" data-a="cFinish">Finish session</button></footer>`;
 }
 
+function renderPast(log) { // read-only view of a finished session
+  const b = bl(log), mins = minsOf(log);
+  const sets = log.moves.reduce((t, mv) => t + (mv.sets ? mv.sets.filter((x) => x.done).length : 0), 0);
+  const knee = S.knee[log.key];
+  const feel = { easy: 'easy', right: 'about right', hard: 'hard' };
+  const moves = log.moves.map((mv) => {
+    const e = exOf(mv.ex), done = mv.sets ? mv.sets.filter((x) => x.done) : [];
+    let txt = 'Not logged';
+    if (done.length) {
+      if (e.kind === 'sled') txt = kg(Math.max.apply(null, done.map((x) => x.w || 0))) + ' × ' + done.length + ' lengths';
+      else if (e.kind === 'load') { // group sets that share a weight: "8 kg × 12, 12 · 10 kg × 10"
+        const groups = [];
+        done.forEach((x) => { const g = groups[groups.length - 1]; if (g && g.w === x.w) g.r.push(x.r); else groups.push({ w: x.w, r: [x.r] }); });
+        txt = groups.map((g) => kg(g.w || 0) + ' × ' + g.r.join(', ')).join(' · ');
+      } else txt = done.map((x) => x.r).join(', ') + (e.kind === 'time' ? ' s' : ' reps');
+      if (e.side) txt += ' each side';
+      if (mv.effort) txt += ' · ' + feel[mv.effort];
+    }
+    return `<li class="${done.length ? '' : 'none'}"><strong>${esc(e.name)}</strong><span>${txt}</span></li>`;
+  }).join('');
+  return `<div class="run-head"><header class="run-top c-${b.def.color}"><button class="nav-btn" data-a="closeView" aria-label="Back to the week">${IC.left}</button><h1>${b.def.title}</h1><span></span></header></div>
+    <main class="run"><h2>${DAYS_LONG[(parse(log.date).getDay() + 6) % 7]} ${nice(log.date)}</h2>
+      <p class="meta">${mins ? mins + ' min · ' : ''}${sets} sets · ${b.home ? 'at home' : 'gym'}${!b.home && b.def.sledSwitch ? (log.sled ? ' · sled' : ' · no sled') : ''}${b.def.leg && typeof knee === 'number' ? '<br>Knee score the next morning: ' + knee : ''}</p>
+      <ul class="past">${moves}</ul>
+    </main><footer class="run-foot"><span></span><button class="start c-${b.def.color}" data-a="edit" data-k="${log.key}">Edit session</button></footer>`;
+}
+
 function renderSummary(log) {
   const b = log.id === 'custom' ? { def: defOf(log), main: log.moves } : bl(log);
   const sets = log.moves.reduce((t, mv) => t + (mv.sets ? mv.sets.filter((s) => s.done).length : 0), 0);
-  const mins = Math.max(1, Math.round((log.finishedAt - log.startedAt) / 6e4));
+  const mins = minsOf(log);
   return `<header class="top plain"><div><h1>Session done</h1><p>${esc(b.def.title)} · ${short(log.date)}</p></div></header>
-    <section class="card gap c-${b.def.color}"><h2>${log.id === 'custom' ? sets + ' sets' : mins + ' min'}</h2><p class="meta">${sets} sets logged across ${b.main.length} moves.</p>
+    <section class="card gap c-${b.def.color}"><h2>${log.id === 'custom' || !mins ? sets + ' sets' : mins + ' min'}</h2><p class="meta">${sets} sets logged across ${b.main.length} moves.</p>
     ${b.def.leg ? '<p class="phase">Tomorrow morning the app asks for your knee score. It uses the answer to set the next leg weights.</p>' : ''}
     <button class="start" data-a="closeSummary">Back to the week</button></section>`;
 }
@@ -614,7 +666,7 @@ function renderMore() {
 const app = document.getElementById('app');
 function render(keepScroll) {
   const y = window.scrollY;
-  const running = ui.tab === 'today' && S.active && S.logs[S.active] && !S.logs[S.active].done;
+  const running = ui.tab === 'today' && ((ui.viewLog && S.logs[ui.viewLog]) || (S.active && S.logs[S.active] && !S.logs[S.active].done));
   app.innerHTML = (ui.tab === 'week' ? renderWeek() : ui.tab === 'today' ? renderToday() : ui.tab === 'progress' ? renderProgress() : renderMore());
   document.body.classList.toggle('running', !!running);
   document.querySelectorAll('nav.tabs button').forEach((b) => b.setAttribute('aria-current', b.dataset.t === ui.tab ? 'page' : 'false'));
@@ -631,6 +683,8 @@ function paintRest() {
     ui.rest = null; ui.over = true;
     try { if (navigator.vibrate) navigator.vibrate([250, 120, 250]); } catch (e) { /* no vibration */ }
   }
+  const ct = document.getElementById('clock-t'), al = S.active && S.logs[S.active];
+  if (ct && al) ct.textContent = clockText(al);
   const el = document.getElementById('rest');
   if (!el) return;
   const label = document.getElementById('rest-l'), skip = document.getElementById('rest-s');
@@ -648,7 +702,7 @@ function activeCtx() {
   return { log, b, i: log.step - 1, mv: log.moves[log.step - 1], slot: b.main[log.step - 1] };
 }
 const ACT = {
-  tab(el) { ui.tab = el.dataset.t; ui.summary = false; ui.confirmReset = false; },
+  tab(el) { ui.tab = el.dataset.t; ui.summary = false; ui.confirmReset = false; ui.viewLog = null; },
   week(el) { ui.view = Math.max(0, ui.view + +el.dataset.n); ui.sel = null; ui.form = null; ui.moving = null; },
   day(el) { ui.fromD = ui.sel ? ui.sel.d : undefined; ui.sel = { c: ui.view, d: +el.dataset.d }; ui.form = null; ui.moving = null; ui.confirmRemove = null; return true; },
   move(el) { ui.moving = ui.moving === el.dataset.k ? null : el.dataset.k; return true; },
@@ -730,17 +784,34 @@ const ACT = {
       S.logs[k] = { id, c, key: k, week, sled, home, date: today(), startedAt: Date.now(), step: 0, warm: [], cool: [], moves: b.main.map((s) => ({ ex: s.ex, sets: null, effort: null })), done: false };
       ui.plan = k; // a new session opens on its plan
     }
-    S.active = k; ui.tab = 'today'; ui.summary = false;
+    else if (!isStarted(S.logs[k])) ui.plan = k;
+    S.active = k; ui.tab = 'today'; ui.summary = false; ui.viewLog = null;
   },
-  close() { ui.tab = 'week'; ui.rest = null; },
+  begin() { const log = S.logs[S.active]; startClock(log); ui.plan = null; }, // Start workout: the clock runs from here
+  clock() { // start, pause, or resume
+    const log = S.logs[S.active];
+    if (log.t0 && log.runFrom) { log.acc = elapsed(log); log.runFrom = null; } else startClock(log);
+    return true;
+  },
+  viewLog(el) { ui.viewLog = el.dataset.k; ui.tab = 'today'; },
+  closeView() { ui.viewLog = null; ui.tab = 'week'; },
+  edit(el) { const log = S.logs[el.dataset.k]; log.done = false; log.editing = true; S.active = log.key; ui.viewLog = null; ui.tab = 'today'; ui.plan = log.key; ui.summary = false; },
+  saveEdit() { const log = S.logs[S.active]; finishLog(log); ui.plan = null; ui.rest = null; S.active = null; ui.viewLog = log.key; },
+  finishAs(el) { const log = S.logs[el.dataset.k]; finishLog(log); if (S.active === log.key) S.active = null; return true; },
+  close() { // an opened session that was never started goes back to being not started
+    const log = S.logs[S.active];
+    if (log && !log.done && !isStarted(log)) S.active = null;
+    ui.tab = 'week'; ui.rest = null;
+  },
   closeSummary() { ui.summary = false; S.active = null; ui.tab = 'week'; },
   tick(el) { const log = S.logs[S.active]; const a = log[el.dataset.w]; a[+el.dataset.i] = !a[+el.dataset.i]; return true; },
   step(el) {
     const log = S.logs[S.active], b = bl(log), n = +el.dataset.n;
     ui.rest = null; ui.over = false; ui.confirmSwap = false;
     if (n > 0 && log.step === b.main.length + 1) {
-      if (unlogged(log).length && !ui.confirmFinish) { ui.confirmFinish = true; return; } // name the moves with nothing logged first
-      ui.confirmFinish = false; ui.plan = null; log.done = true; log.finishedAt = Date.now(); ui.summary = true; return;
+      if (!log.editing && unlogged(log).length && !ui.confirmFinish) { ui.confirmFinish = true; return; } // name the moves with nothing logged first
+      if (log.editing) return ACT.saveEdit();
+      ui.confirmFinish = false; ui.plan = null; finishLog(log); ui.summary = true; return;
     }
     ui.confirmFinish = false;
     log.step = Math.max(0, log.step + n);
@@ -755,8 +826,10 @@ const ACT = {
   },
   set(el) {
     const { mv, slot } = activeCtx(), k = +el.dataset.k, s = mv.sets[k];
+    const log = S.logs[S.active];
     s.done = !s.done; ui.over = false;
-    ui.rest = s.done && mv.sets.some((x) => !x.done) ? Date.now() + slot.rest * 1000 : null;
+    if (s.done) startClock(log); // a logged set starts the clock, or resumes it after a pause
+    ui.rest = s.done && !log.editing && mv.sets.some((x) => !x.done) ? Date.now() + slot.rest * 1000 : null;
     return true;
   },
   effort(el) { const { mv } = activeCtx(); mv.effort = mv.effort === el.dataset.v ? null : el.dataset.v; return true; },
@@ -789,9 +862,19 @@ document.addEventListener('click', (ev) => {
   const keep = ACT[el.dataset.a](el);
   save(); render(keep === true);
 });
+document.addEventListener('focusin', (ev) => { if (ev.target.classList && ev.target.classList.contains('wt')) ev.target.select(); });
 document.addEventListener('change', (ev) => {
   const el = ev.target, c = el.dataset.c;
   if (!c) return;
+  if (c === 'w') { // a typed weight: update in place without a redraw, so the next tap is not lost
+    const { mv } = activeCtx(), k = +el.dataset.k, v = parseFloat(el.value), w = isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : mv.sets[k].w || 0;
+    mv.sets[k].w = w;
+    for (let j = k + 1; j < mv.sets.length; j++) if (!mv.sets[j].done) mv.sets[j].w = w;
+    document.querySelectorAll('input.wt').forEach((x) => { x.value = mv.sets[+x.dataset.k].w; });
+    const b = document.querySelector('.dose b'); if (b) b.textContent = kg((mv.sets.find((x) => !x.done) || mv.sets[mv.sets.length - 1]).w);
+    save();
+    return;
+  }
   if (c === 'cw' || c === 'cr') { // typed straight into a custom session: save without redrawing, so the keyboard stays open
     const s = S.logs[S.active].moves[+el.dataset.i].sets[+el.dataset.k], v = parseFloat(el.value), ok = isFinite(v) && v >= 0;
     if (c === 'cw') s.w = ok ? v : 0; else s.r = ok ? Math.round(v) : 0;

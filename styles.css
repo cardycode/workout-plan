@@ -159,8 +159,18 @@ input.sw:checked::after { transform: translateX(20px); }
 body.running nav.tabs { display: none; }
 body.running { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .run-head { position: sticky; top: 0; z-index: 3; }
-.run-top { background: var(--indigo); color: #fff; padding: 10px 16px 12px 4px; display: grid; grid-template-columns: 48px 1fr; align-items: center; }
-.run-top h1 { font-size: 17px; font-weight: 600; }
+.run-top { background: var(--indigo); color: #fff; padding: 10px 16px 12px 4px; display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; }
+.run-top h1 { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clock { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1.5px solid rgba(255, 255, 255, .55); border-radius: 22px; background: none; color: #fff; font: inherit; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.clock:active { background: rgba(255, 255, 255, .15); }
+.stp input.wt { flex: 1; min-width: 0; width: 100%; height: 48px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 700; font-size: 18px; text-align: center; -moz-appearance: textfield; appearance: textfield; }
+.stp input.wt::-webkit-outer-spin-button, .stp input.wt::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.stp input.wt:focus { outline: 2px solid var(--indigo); background: var(--surface); }
+.past { list-style: none; padding: 0; margin-top: 14px; display: grid; gap: 8px; }
+.past li { background: var(--surface); border-radius: 14px; padding: 12px 14px; display: grid; gap: 2px; }
+.past strong { font-weight: 600; font-size: 16px; }
+.past span { font-size: 15px; color: var(--ink); }
+.past .none span { color: var(--soft); }
 .steps { grid-column: 1 / -1; display: flex; gap: 4px; margin-top: 6px; padding-left: 12px; }
 .steps button { flex: 1; min-width: 0; height: 44px; padding: 0; border: 1.5px solid rgba(255, 255, 255, .55); border-radius: 9px; background: none; color: #fff; font: inherit; font-weight: 700; font-size: 14px; display: grid; place-items: center; }
 .steps .part { background: linear-gradient(to top, rgba(255, 255, 255, .3) 50%, transparent 50%); }

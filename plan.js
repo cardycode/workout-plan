@@ -37,7 +37,7 @@ const EX = {
   wallsit:   { name: 'Wall sit', kind: 'time', video: YT('JaZNYM3zAP0'), cue: 'Back flat on the wall at your deepest pain-free angle. Breathe.' },
   legcurl:   { name: 'Seated leg curl', kind: 'load', step: 2.5, start: 15, video: YT('Z5pRnXaCjpM'), cue: 'Curl your heels under the seat. Lower slowly.' },
   backext:   { name: 'Back extension', kind: 'body', video: YT('uBVWJgW69GQ'), cue: 'Hinge at your hips with a long spine. Squeeze your glutes to come up.' },
-  hipthrust: { name: 'Hip thrust', kind: 'load', step: 2.5, start: 10, video: YT('UmY5lVwpycE'), cue: 'Shoulder blades on the bench. Push through your heels and squeeze at the top.' },
+  hipthrust: { name: 'Hip thrust', kind: 'load', step: 2, start: 10, video: YT('UmY5lVwpycE'), cue: 'Shoulder blades on the bench. Push through your heels and squeeze at the top.' },
   pullthru:  { name: 'Cable pull-through', kind: 'load', step: 2.5, start: 10, video: YT('oTGgQ1Nq8J0'), cue: 'Rope between your legs. Hinge back, then drive your hips forward.' },
   hipabd:    { name: 'Hip abduction machine', kind: 'load', step: 2.5, start: 15, video: YT('5O_Y9l__iao'), cue: 'Push your knees apart, pause, and return slowly.' },
   clamshell: { name: 'Banded clamshell', kind: 'body', side: true, video: YT('kc-K2l-nzcM'), cue: 'Band above your knees. Open the top knee, pause one second, lower.' },

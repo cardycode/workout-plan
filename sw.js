@@ -1,5 +1,5 @@
 // Offline support. Online: always load the newest files. Offline or slow: use the saved copy.
-const CACHE = 'gym-plan-v5';
+const CACHE = 'gym-plan-v6';
 const SHELL = ['./', 'index.html', 'styles.css', 'plan.js', 'app.js', 'manifest.webmanifest', 'fonts/lexend.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'];
 
 self.addEventListener('install', (e) => {

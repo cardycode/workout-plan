@@ -166,6 +166,9 @@ body.running { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 .stp input.wt { flex: 1; min-width: 0; width: 100%; height: 48px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 700; font-size: 18px; text-align: center; -moz-appearance: textfield; appearance: textfield; }
 .stp input.wt::-webkit-outer-spin-button, .stp input.wt::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .stp input.wt:focus { outline: 2px solid var(--indigo); background: var(--surface); }
+.track { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 14px; font-weight: 500; font-size: 15px; }
+.track .stp { flex: none; width: 160px; background: var(--surface); }
+.form .c:first-of-type { border-top: 0; }
 .past { list-style: none; padding: 0; margin-top: 14px; display: grid; gap: 8px; }
 .past li { background: var(--surface); border-radius: 14px; padding: 12px 14px; display: grid; gap: 2px; }
 .past strong { font-weight: 600; font-size: 16px; }

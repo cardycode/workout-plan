@@ -23,6 +23,23 @@ try { const raw = localStorage.getItem(KEY); if (raw) S = Object.assign(fresh(),
 let saveFailed = false;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); saveFailed = false; } catch (e) { saveFailed = true; } };
 
+function fixes() { // one-time corrections to logged data, and defaults added after the first release
+  if (!S.fix1214) { // the sled drag of Monday 14 December 2026 was 5 lengths of a 10 m track
+    Object.values(S.logs).forEach((l) => {
+      if (l.date !== '2026-12-14' || !l.moves) return;
+      l.moves.forEach((mv) => {
+        if (mv.ex !== 'sled' || !mv.sets || !mv.sets.length) return;
+        const d = mv.sets.filter((x) => x.done), w = Math.max.apply(null, (d.length ? d : mv.sets).map((x) => x.w || 0));
+        mv.sets = [0, 1, 2, 3, 4].map(() => ({ w, r: 1, len: 10, done: true }));
+      });
+    });
+    S.fix1214 = true;
+  }
+  if (!S.sledLen) S.sledLen = 10;
+}
+fixes(); save();
+const lenOf = (set) => set.len || 20; // sled lengths logged before the track length was editable were entered as 20 m
+
 const ui = { tab: 'week', view: null, sel: null, rest: null, confirmSwap: false };
 const wk = (c) => (S.weeks[c] = S.weeks[c] || {});
 const curWeek = () => Math.floor(dayDiff(S.start, today()) / 7);
@@ -113,14 +130,14 @@ function legOn(abs) { // is there leg work on this absolute day number?
   const c = Math.floor(abs / 7), d = ((abs % 7) + 7) % 7;
   return items(c)[d].some((it) => defOf(it).leg);
 }
-const groupOf = (it) => (defOf(it).leg ? 'legs' : it.id === 'upper' || (it.id === 'custom' && it.type === 'upper') ? 'upper' : null);
+const groupsOf = (it) => (it.id === 'full' ? ['legs', 'upper'] : defOf(it).leg ? ['legs'] : it.id === 'upper' || (it.id === 'custom' && it.type === 'upper') ? ['upper'] : []);
 function clash(it) { // another session for the same muscle group less than 48 hours away
-  const g = groupOf(it);
+  const g = groupsOf(it);
   if (!g) return null;
   const abs = it.c * 7 + it.d;
   for (const o of [-1, 0, 1]) {
     const a = abs + o, c = Math.floor(a / 7), d = ((a % 7) + 7) % 7;
-    const hit = items(c)[d].find((x) => x.key !== it.key && groupOf(x) === g && status(x) !== 'passed');
+    const hit = items(c)[d].find((x) => x.key !== it.key && groupsOf(x).some((y) => g.includes(y)) && status(x) !== 'passed');
     if (hit) return hit;
   }
   return null;
@@ -171,10 +188,13 @@ function range(slot, exId) { // rep range, adjusted when a swap changes reps to 
   if (!is && was) return [10, 10];
   return [slot.lo, slot.hi];
 }
-function doseText(slot, exId) {
+function doseText(slot, exId, mv, key) {
   const e = EX[exId], [lo, hi] = range(slot, exId);
   if (slot.fixed) return slot.fixed.join(', ') + ' reps' + (e.side ? ' each side' : '');
-  if (e.kind === 'sled') return slot.sets + ' × 20 m';
+  if (e.kind === 'sled') { // lengths and track length follow this session, or else the last one
+    const sets = mv && mv.sets ? mv.sets : (lastLog(exId, key) || {}).sets;
+    return sets ? sets.length + ' × ' + lenOf(sets[0]) + ' m' : slot.sets + ' × ' + (S.sledLen || 10) + ' m';
+  }
   const txt = hi > lo ? lo + '–' + hi : '' + lo;
   return slot.sets + ' × ' + txt + (e.kind === 'time' ? ' s' : '') + (e.side ? ' each side' : '');
 }
@@ -228,6 +248,11 @@ function initSets(log, i, b) {
   if (mv.sets) return;
   const t = target(mv.ex, slot, !!b.def.leg, log.key);
   mv.note = t.note;
+  if (EX[mv.ex].kind === 'sled') { // build on the last session: the same number of lengths on the same track
+    const h = lastLog(mv.ex, log.key), n = h ? h.sets.length : slot.sets, len = (h && h.sets[0].len) || S.sledLen || 10;
+    mv.sets = Array.from({ length: n }, () => ({ w: t.w, r: 1, len, done: false }));
+    return;
+  }
   mv.sets = Array.from({ length: slot.sets }, (_, k) => ({ w: t.w, r: slot.fixed ? slot.fixed[k] : t.r, done: false }));
 }
 
@@ -243,7 +268,7 @@ IC.pause = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" 
 IC.list = '<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 4.5h12M3 9h12M3 13.5h12"/></svg>';
 IC.x ='<svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>';
 const kg = (w) => (Math.round(w * 100) / 100) + ' kg';
-const BLOCK = { upper: 'Upper', leg1: 'Legs 1', leg2: 'Legs 2', swim: 'Swim', cuff: 'Cuff' };
+const BLOCK = { upper: 'Upper', leg1: 'Legs 1', leg2: 'Legs 2', swim: 'Swim', cuff: 'Cuff', full: 'Full body' };
 const mmss = (sec) => Math.floor(sec / 60) + ':' + pad(Math.max(0, sec % 60));
 
 /* ---------- Week view ---------- */
@@ -295,8 +320,10 @@ function renderWeek() {
   if (!off && !over && c >= 0) {
     if (!its.some((it) => it.id === 'swim')) adds += `<button class="ghost" data-a="add" data-id="swim">Add a swim</button>`;
     if (!its.some((it) => it.id === 'cuff') && cuffAllowed(c, d)) adds += `<button class="ghost" data-a="add" data-id="cuff">Add home cuff session</button>`;
+    if (!its.some((it) => it.id === 'full')) adds += `<button class="ghost" data-a="fform">Add full body session</button>`;
     adds += `<button class="ghost" data-a="cform">Add custom session</button>`;
     if (ui.form) adds = customForm(c);
+    if (ui.fform) adds = fullForm(c);
   }
   const w = S.weeks[c] || {};
   const pattern = w.pattern || 'normal';
@@ -322,6 +349,14 @@ function renderWeek() {
     ${off || over ? '' : '<p class="fine">To move a session, hold it in the timetable and drag it to another day, or use Move on its card.</p>'}`;
 }
 
+const openPlanned = (c) => [].concat.apply([], items(c)).filter((it) => ['upper', 'leg1', 'leg2'].includes(it.id) && status(it) !== 'done');
+function fullForm(c) { // which open sessions the full body session stands in for
+  const open = openPlanned(c);
+  return `<div class="form"><span class="lab">Full body session on ${DAYS_LONG[ui.sel.d]}. ${open.length ? 'It replaces the sessions you tick.' : 'Every planned session this week is done, so it is extra.'}</span>
+      ${open.map((it) => `<label class="c"><span>${SESSIONS[it.id].title}<small>${DAYS_LONG[it.d]}</small></span><input type="checkbox" class="sw" data-c="frep" data-k="${it.key}" ${ui.fform.rep[it.key] ? 'checked' : ''}></label>`).join('')}
+      <div class="row"><button class="ghost" data-a="fformCancel">Cancel</button><button class="ghost solid" data-a="fformSave">Add session</button></div>
+    </div>`;
+}
 function customForm(c) {
   const f = ui.form, taken = S.weeks[c] && S.weeks[c].replaced ? S.weeks[c].replaced : {};
   const planned = [].concat.apply([], items(c)).filter((it) => ['upper', 'leg1', 'leg2'].includes(it.id) && !S.logs[it.key] && !taken[it.key]);
@@ -445,7 +480,7 @@ function switchSled(log, v) { // change the sled choice of a started session and
     if (!mv) return { ex: slot.ex, sets: null, effort: null };
     if (mv.sets && mv.sets.length && !slot.fixed) {
       while (mv.sets.length > slot.sets && !mv.sets[mv.sets.length - 1].done) mv.sets.pop();
-      while (mv.sets.length < slot.sets) { const l = mv.sets[mv.sets.length - 1]; mv.sets.push({ w: l.w, r: l.r, done: false }); }
+      while (mv.sets.length < slot.sets) { const l = mv.sets[mv.sets.length - 1]; mv.sets.push({ w: l.w, r: l.r, done: false, ...(l.len ? { len: l.len } : {}) }); }
     }
     return mv;
   });
@@ -480,7 +515,7 @@ function renderRun(log) {
       const mv = log.moves[i], e = EX[mv.ex], weighted = (e.kind === 'load' || e.kind === 'sled') && !slot.fixed;
       const w = !weighted ? null : mv.sets ? (mv.sets.find((x) => !x.done) || mv.sets[mv.sets.length - 1]).w : target(mv.ex, slot, !!b.def.leg, log.key).w;
       const k = mv.sets ? mv.sets.filter((x) => x.done).length : 0;
-      return row(i + 1, i + 1, e.name, (w !== null ? kg(w) + ' · ' : '') + doseText(slot, mv.ex) + (k && k < mv.sets.length ? ' · ' + k + ' of ' + mv.sets.length + ' sets done' : ''));
+      return row(i + 1, i + 1, e.name, (w !== null ? kg(w) + ' · ' : '') + doseText(slot, mv.ex, mv, log.key) + (k && k < mv.sets.length ? ' · ' + k + ' of ' + mv.sets.length + ' sets done' : ''));
     }).join('');
     const ed = !!log.editing, lock = b.def.sledSwitch && !b.home && !ed ? sledLock(log) : null, hlock = !ed && anyDone(log);
     const seg = b.def.sledSwitch && !b.home ? `<div class="seg" role="group" aria-label="Sled">
@@ -514,14 +549,14 @@ function renderRun(log) {
   initSets(log, i, b);
   const h = lastLog(mv.ex, log.key);
   const weighted = e.kind === 'load' || e.kind === 'sled', unit = e.kind === 'time' ? 's' : 'reps';
-  const lastTxt = h ? 'Last time: ' + (weighted ? kg(Math.max.apply(null, h.sets.map((s) => s.w || 0))) + (e.kind === 'sled' ? ', ' + h.sets.length + ' lengths' : ' × ' + h.sets.map((s) => s.r).join(', ')) : h.sets.map((s) => s.r).join(', ') + ' ' + unit) : '';
+  const lastTxt = h ? 'Last time: ' + (weighted ? kg(Math.max.apply(null, h.sets.map((s) => s.w || 0))) + (e.kind === 'sled' ? ' · ' + h.sets.length + ' × ' + lenOf(h.sets[0]) + ' m' : ' × ' + h.sets.map((s) => s.r).join(', ')) : h.sets.map((s) => s.r).join(', ') + ' ' + unit) : '';
   let cue = e.cue;
   if (slot.halfRange && (mv.ex === 'legext' || mv.ex === 'hkneeext')) cue += log.week < 7 ? ' Top half only for now: from a 90° bend to 45°. Set the range limiter if the machine has one.' : ' Full range is fine from this week if your knee scores are steady.';
   const shape = weighted ? '' : 'no-w';
   const head = `<div class="set head ${shape}" aria-hidden="true">${weighted ? '<span>Weight, kg</span>' : ''}<span>${e.kind === 'sled' ? 'Distance' : e.kind === 'time' ? 'Seconds' : 'Reps'}</span><span></span></div>`;
   const rows = head + mv.sets.map((s, k) => `<div class="set ${shape} ${s.done ? 'is-done' : ''}">
       ${weighted ? `<div class="stp"><button data-a="adj" data-k="${k}" data-f="w" data-n="-1" aria-label="Less weight">−</button><input class="wt" type="number" inputmode="decimal" min="0" step="any" value="${Math.round((s.w || 0) * 100) / 100}" data-c="w" data-k="${k}" aria-label="Set ${k + 1} weight in kilograms"><button data-a="adj" data-k="${k}" data-f="w" data-n="1" aria-label="More weight">+</button></div>` : ''}
-      ${e.kind === 'sled' ? '<span class="fixed">20 m</span>' : `<div class="stp"><button data-a="adj" data-k="${k}" data-f="r" data-n="-1" aria-label="Fewer">−</button><output>${s.r}</output><button data-a="adj" data-k="${k}" data-f="r" data-n="1" aria-label="More">+</button></div>`}
+      ${e.kind === 'sled' ? `<span class="fixed">${lenOf(s)} m</span>` : `<div class="stp"><button data-a="adj" data-k="${k}" data-f="r" data-n="-1" aria-label="Fewer">−</button><output>${s.r}</output><button data-a="adj" data-k="${k}" data-f="r" data-n="1" aria-label="More">+</button></div>`}
       <button class="done-btn" data-a="set" data-k="${k}" aria-pressed="${s.done}" aria-label="Set ${k + 1} done">${s.done ? IC.check : 'Done'}</button>
     </div>`).join('');
   const eff = ['easy', 'right', 'hard'].map((v) => `<button data-a="effort" data-v="${v}" aria-pressed="${mv.effort === v}">${v === 'right' ? 'About right' : v[0].toUpperCase() + v.slice(1)}</button>`).join('');
@@ -529,14 +564,16 @@ function renderRun(log) {
   const swapped = mv.ex !== slot.ex;
   return bar + `<main class="run">
       <h2 class="move">${e.name}</h2>
-      <p class="dose">${weighted && !slot.fixed ? '<b>' + kg((mv.sets.find((s) => !s.done) || mv.sets[mv.sets.length - 1]).w) + '</b> · ' : ''}${doseText(slot, mv.ex)}</p>
+      <p class="dose">${weighted && !slot.fixed ? '<b>' + kg((mv.sets.find((s) => !s.done) || mv.sets[mv.sets.length - 1]).w) + '</b> · ' : ''}${doseText(slot, mv.ex, mv, log.key)}</p>
       <p class="cue">${cue}${swapped ? ' Swapped from ' + EX[slot.ex].name.toLowerCase() + '.' : ''}</p>
       <div class="row">
         <a class="ghost" href="${e.video}" target="_blank" rel="noopener">${IC.play} Watch how</a>
         ${alts ? `<button class="ghost" data-a="swap">${IC.swap} ${ui.confirmSwap ? 'Tap again to swap' : 'Swap move'}</button>` : ''}
       </div>
       <div class="target c-${b.def.color}">${lastTxt ? `<span>${lastTxt}</span>` : ''}<strong>${mv.note}</strong></div>
+      ${e.kind === 'sled' ? `<div class="track"><span id="trk-l">Track length, m</span><div class="stp" role="group" aria-labelledby="trk-l"><button data-a="len" data-n="-5" aria-label="Shorter track">−</button><input class="wt" type="number" inputmode="numeric" min="1" step="1" value="${lenOf(mv.sets[0])}" data-c="len" aria-label="Track length in metres"><button data-a="len" data-n="5" aria-label="Longer track">+</button></div></div>` : ''}
       <div class="sets">${rows}</div>
+      ${e.kind === 'sled' ? `<div class="row"><button class="ghost" data-a="addLen">Add a length</button><button class="ghost" data-a="delLen" ${mv.sets.length > 1 && !mv.sets[mv.sets.length - 1].done ? '' : 'disabled'}>Remove a length</button></div>` : ''}
       <div class="effort"><span id="eff-l">How did it feel?</span><div class="seg wide" role="group" aria-labelledby="eff-l">${eff}</div></div>
     </main>` + foot(true, i === n - 1 ? 'Cool-down' : 'Next move');
 }
@@ -580,7 +617,7 @@ function renderPast(log) { // read-only view of a finished session
     const e = exOf(mv.ex), done = mv.sets ? mv.sets.filter((x) => x.done) : [];
     let txt = 'Not logged';
     if (done.length) {
-      if (e.kind === 'sled') txt = kg(Math.max.apply(null, done.map((x) => x.w || 0))) + ' × ' + done.length + ' lengths';
+      if (e.kind === 'sled') txt = kg(Math.max.apply(null, done.map((x) => x.w || 0))) + ' · ' + done.length + ' × ' + lenOf(done[0]) + ' m';
       else if (e.kind === 'load') { // group sets that share a weight: "8 kg × 12, 12 · 10 kg × 10"
         const groups = [];
         done.forEach((x) => { const g = groups[groups.length - 1]; if (g && g.w === x.w) g.r.push(x.r); else groups.push({ w: x.w, r: [x.r] }); });
@@ -696,6 +733,7 @@ function paintRest() {
 setInterval(paintRest, 250);
 
 /* ---------- Actions ---------- */
+function setLen(mv, len) { mv.sets.forEach((x) => { x.len = len; }); S.sledLen = len; } // one track length for the whole move, remembered
 function activeCtx() {
   const log = S.logs[S.active];
   const b = bl(log);
@@ -703,11 +741,23 @@ function activeCtx() {
 }
 const ACT = {
   tab(el) { ui.tab = el.dataset.t; ui.summary = false; ui.confirmReset = false; ui.viewLog = null; },
-  week(el) { ui.view = Math.max(0, ui.view + +el.dataset.n); ui.sel = null; ui.form = null; ui.moving = null; },
-  day(el) { ui.fromD = ui.sel ? ui.sel.d : undefined; ui.sel = { c: ui.view, d: +el.dataset.d }; ui.form = null; ui.moving = null; ui.confirmRemove = null; return true; },
+  week(el) { ui.view = Math.max(0, ui.view + +el.dataset.n); ui.sel = null; ui.form = null; ui.fform = null; ui.moving = null; },
+  day(el) { ui.fromD = ui.sel ? ui.sel.d : undefined; ui.sel = { c: ui.view, d: +el.dataset.d }; ui.form = null; ui.fform = null; ui.moving = null; ui.confirmRemove = null; return true; },
   move(el) { ui.moving = ui.moving === el.dataset.k ? null : el.dataset.k; return true; },
   moveTo(el) { moveItem(ui.moving, +el.dataset.d); ui.fromD = ui.sel.d; ui.sel = { c: ui.view, d: +el.dataset.d }; ui.moving = null; return true; },
-  cform() { ui.form = { name: '', type: 'legs', rep: '' }; return true; },
+  cform() { ui.form = { name: '', type: 'legs', rep: '' }; ui.fform = null; return true; },
+  fform() { const rep = {}; openPlanned(ui.view).forEach((it) => { rep[it.key] = true; }); ui.fform = { rep }; ui.form = null; return true; },
+  fformCancel() { ui.fform = null; return true; },
+  fformSave() {
+    const w = wk(ui.view), xk = ui.sel.d + ':full';
+    w.extra = w.extra || {}; w.extra[xk] = 1; w.replaced = w.replaced || {};
+    Object.keys(ui.fform.rep).forEach((k) => { if (ui.fform.rep[k]) w.replaced[k] = 'x' + xk; }); // the replaced sessions come back if this one is removed
+    ui.fform = null;
+    return true;
+  },
+  len(el) { const { mv } = activeCtx(); setLen(mv, Math.max(5, lenOf(mv.sets[0]) + +el.dataset.n)); return true; },
+  addLen() { const { mv } = activeCtx(), l = mv.sets[mv.sets.length - 1]; mv.sets.push({ w: l.w, r: 1, len: lenOf(l), done: false }); return true; },
+  delLen() { const { mv } = activeCtx(); if (mv.sets.length > 1 && !mv.sets[mv.sets.length - 1].done) mv.sets.pop(); return true; },
   cformType(el) { readForm(); ui.form.type = el.dataset.v; return true; },
   cformCancel() { ui.form = null; return true; },
   cformSave() {
@@ -759,7 +809,12 @@ const ACT = {
   },
   shift() { wk(ui.view).pattern = 'shift'; ui.sel = null; return true; },
   add(el) { const w = wk(ui.view); w.extra = w.extra || {}; w.extra[ui.sel.d + ':' + el.dataset.id] = 1; return true; },
-  remove(el) { delete wk(ui.view).extra[el.dataset.xk]; return true; },
+  remove(el) {
+    const w = wk(ui.view), xk = el.dataset.xk;
+    delete w.extra[xk];
+    Object.keys(w.replaced || {}).forEach((r) => { if (w.replaced[r] === 'x' + xk) delete w.replaced[r]; });
+    return true;
+  },
   pass(el) { const w = wk(+el.dataset.k.split(':')[0]); w.pass = w.pass || {}; if (w.pass[el.dataset.k]) delete w.pass[el.dataset.k]; else w.pass[el.dataset.k] = 1; return true; },
   sled(el) {
     const log = S.logs[el.dataset.k], v = el.dataset.v === '1';
@@ -870,11 +925,20 @@ document.addEventListener('change', (ev) => {
     const { mv } = activeCtx(), k = +el.dataset.k, v = parseFloat(el.value), w = isFinite(v) && v >= 0 ? Math.round(v * 100) / 100 : mv.sets[k].w || 0;
     mv.sets[k].w = w;
     for (let j = k + 1; j < mv.sets.length; j++) if (!mv.sets[j].done) mv.sets[j].w = w;
-    document.querySelectorAll('input.wt').forEach((x) => { x.value = mv.sets[+x.dataset.k].w; });
+    document.querySelectorAll('input.wt[data-c=w]').forEach((x) => { x.value = mv.sets[+x.dataset.k].w; });
     const b = document.querySelector('.dose b'); if (b) b.textContent = kg((mv.sets.find((x) => !x.done) || mv.sets[mv.sets.length - 1]).w);
     save();
     return;
   }
+  if (c === 'len') { // a typed track length, updated in place like a typed weight
+    const { mv } = activeCtx(), v = Math.round(parseFloat(el.value)), len = isFinite(v) && v >= 1 ? v : lenOf(mv.sets[0]);
+    setLen(mv, len); el.value = len;
+    document.querySelectorAll('.set .fixed').forEach((x) => { x.textContent = len + ' m'; });
+    const dz = document.querySelector('.dose'); if (dz) dz.innerHTML = dz.innerHTML.replace(/× \d+ m/, '× ' + len + ' m');
+    save();
+    return;
+  }
+  if (c === 'frep') { ui.fform.rep[el.dataset.k] = el.checked; return; }
   if (c === 'cw' || c === 'cr') { // typed straight into a custom session: save without redrawing, so the keyboard stays open
     const s = S.logs[S.active].moves[+el.dataset.i].sets[+el.dataset.k], v = parseFloat(el.value), ok = isFinite(v) && v >= 0;
     if (c === 'cw') s.w = ok ? v : 0; else s.r = ok ? Math.round(v) : 0;
@@ -895,7 +959,7 @@ document.addEventListener('change', (ev) => {
   else if (c === 'restore') {
     const f = el.files[0]; if (!f) return;
     f.text().then((txt) => {
-      try { const d = JSON.parse(txt); if (!d || d.v !== 1 || !d.logs) throw new Error('bad'); S = Object.assign(fresh(), d); ui.view = null; ui.sel = null; save(); ui.msg = 'Backup restored.'; }
+      try { const d = JSON.parse(txt); if (!d || d.v !== 1 || !d.logs) throw new Error('bad'); S = Object.assign(fresh(), d); fixes(); ui.view = null; ui.sel = null; save(); ui.msg = 'Backup restored.'; }
       catch (e) { ui.msg = 'That file is not a gym plan backup. Nothing was changed.'; }
       render(); alertMsg();
     });

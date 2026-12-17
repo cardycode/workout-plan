@@ -28,7 +28,7 @@ const EX = {
   farmer:    { name: 'Farmer carry', kind: 'load', step: 2, start: 8, video: YT('VBobkldqqvk'), cue: 'Weight is per hand. Walk tall. Log each walk of about 20 metres as one rep.' },
 
   // ----- Legs -----
-  sled:      { name: 'Backward sled drag', kind: 'sled', step: 5, start: 20, video: YT('UuXSpTYiJKA'), cue: 'Tall posture, small steps backward, push through the whole foot.' },
+  sled:      { name: 'Backward sled drag', kind: 'sled', step: 5, start: 20, video: YT('UuXSpTYiJKA'), cue: 'Tall posture, small steps backward, push through the whole foot. One length is one trip down the track: set the track length to match your gym.' },
   legpress:  { name: 'Leg press', kind: 'load', step: 5, start: 20, video: YT('uRFWe2nOUjg'), cue: 'Three seconds down, short pause, drive up. Knees track over your toes.' },
   hack:      { name: 'Hack squat', kind: 'load', step: 5, start: 0, video: YTS('hack squat machine how to beginner'), cue: 'Three seconds down. Go only as deep as stays pain-free.' },
   goblet:    { name: 'Heels-raised goblet squat', kind: 'load', step: 2, start: 6, video: YT('lt9BKstdwdU'), cue: 'Heels on a plate, kettlebell at your chest. Three seconds down.' },
@@ -76,6 +76,7 @@ const EX = {
 // Alternatives for a busy gym, in the order to try them.
 const ALTS = {
   latpull: ['asstpull'], mpress: ['dbpress'], cablerow: ['csrow', 'sarow'],
+  dbpress: ['mpress'], csrow: ['sarow', 'cablerow'],
   facepull: ['pullapart', 'revfly'], latraise: ['cablelat'], extrot: ['bandrot'],
   pallof: ['deadbug', 'farmer'],
   legpress: ['hack', 'goblet'], legext: ['spanish', 'wallsit'], legcurl: ['backext'],
@@ -90,6 +91,7 @@ const PREP = {
   catcow:   { name: 'Cat-cow', dose: '8 slow reps', video: YT('CE_5RWjFA3Q') },
   openbook: { name: 'Open book', dose: '6 each side', video: YT('rDviWORCWEw') },
   pullwarm: { name: 'Band pull-apart', dose: '1 × 15', video: YT('LoBBo1dtY6I') },
+  back3:    { name: 'Backward treadmill walk', dose: '3 min · incline 5 to 8%', video: YT('x19d9ArkhDc') },
   back4:    { name: 'Backward treadmill walk', dose: '4 min · incline 5 to 8%', video: YT('x19d9ArkhDc') },
   back2:    { name: 'Backward treadmill walk', dose: '2 min · incline 5 to 8%', video: YT('x19d9ArkhDc') },
   back9:    { name: 'Backward treadmill walk', dose: '9 min · incline 5 to 8%', video: YT('x19d9ArkhDc') },
@@ -118,10 +120,11 @@ const SESSIONS = {
     title: 'Upper body', sub: 'shoulders and back', color: 'upper', bands: true,
     warm: () => ['row', 'catcow', 'openbook', 'pullwarm'],
     main: () => [
+      // Cable area first, then everything with dumbbells in one spot, then back to the cable for two light moves.
       m('latpull', 3, 8, 12, 120, { heavy: true }),
-      m('mpress', 3, 8, 12, 120, { heavy: true }),
-      m('cablerow', 3, 8, 12, 120, { heavy: true }),
       m('facepull', 2, 12, 15, 60),
+      m('dbpress', 3, 8, 12, 120, { heavy: true }),
+      m('csrow', 3, 8, 12, 120, { heavy: true }),
       m('latraise', 2, 12, 15, 60),
       m('extrot', 2, 12, 15, 45),
       m('pallof', 2, 10, 10, 45),
@@ -146,7 +149,7 @@ const SESSIONS = {
     title: 'Leg day 1', sub: 'quad strength', color: 'legs', bands: true, leg: true, sledSwitch: true,
     warm: (sled) => [sled ? 'back2' : 'back4', 'tke', 'sidestep', 'clamwarm', 'tib'],
     main: (sled) => [
-      ...(sled ? [m('sled', 4, 1, 1, 60)] : []),
+      ...(sled ? [m('sled', 5, 1, 1, 45)] : []),
       m('legpress', 3, 8, 12, 120, { heavy: true }),
       m('legext', sled ? 2 : 3, 10, 15, 75, { halfRange: true }),
       m('legcurl', 3, 10, 12, 75),
@@ -173,7 +176,7 @@ const SESSIONS = {
     title: 'Leg day 2', sub: 'single-leg control', color: 'legs', bands: true, leg: true, sledSwitch: true,
     warm: (sled) => [sled ? 'back4' : 'back9', 'tke', 'monster', 'clamwarm', 'tib', 'balance'],
     main: (sled) => [
-      sled ? m('sled', 4, 1, 1, 60) : m('spanish', 3, 30, 40, 45),
+      sled ? m('sled', 5, 1, 1, 45) : m('spanish', 3, 30, 40, 45),
       m('splitsq', 3, 6, 8, 75),
       m('patrick', 3, 8, 8, 60),
       m('rdl', 3, 8, 12, 90, { heavy: true }),
@@ -193,6 +196,37 @@ const SESSIONS = {
         m('slcalf', 2, 12, 15, 45),
       ],
       cool: () => ['couch', 'hip9090', 'calfstr'],
+    },
+  },
+  // One session for a busy week. It stands in for the upper and leg sessions that are still open.
+  full: {
+    title: 'Full body', sub: 'legs, back, and shoulders', color: 'other', bands: true, leg: true,
+    warm: () => ['back3', 'tke', 'sidestep', 'pullwarm'],
+    main: () => [
+      m('legpress', 3, 8, 12, 90, { heavy: true }),
+      m('legext', 2, 10, 15, 75, { halfRange: true }),
+      m('latpull', 3, 8, 12, 90, { heavy: true }),
+      m('patrick', 2, 8, 8, 60),
+      m('rdl', 2, 8, 12, 90, { heavy: true }),
+      m('hipthrust', 2, 8, 12, 90, { heavy: true }),
+      m('dbpress', 2, 8, 12, 90, { heavy: true }),
+      m('csrow', 2, 8, 12, 90, { heavy: true }),
+    ],
+    cool: () => ['couch', 'hip9090', 'latstr'],
+    atHome: {
+      kit: 'bands, the door hook, a chair, the 6 kg ball and dumbbells, and a mat',
+      warm: () => ['march3', 'tke', 'sidestep', 'pullwarm'],
+      main: () => [
+        m('hgoblet', 3, 10, 15, 90),
+        m('hkneeext', 2, 15, 20, 60, { halfRange: true }),
+        m('patrick', 2, 8, 8, 60),
+        m('hslrdl', 2, 8, 10, 75),
+        m('hthrust', 2, 12, 15, 90),
+        m('hpulldown', 3, 10, 15, 90),
+        m('hpress', 2, 10, 15, 90),
+        m('hrow', 2, 10, 15, 90),
+      ],
+      cool: () => ['couch', 'hip9090', 'latstr'],
     },
   },
   cuff: {
